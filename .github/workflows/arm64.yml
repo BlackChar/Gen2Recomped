@@ -1,0 +1,41 @@
+name: Build Linux ARM64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pil zip unzip
+
+      - name: Pack game
+        run: |
+          mkdir -p .bazinga/work
+          bash scripts/pack_love.sh \
+            --output .bazinga/work/game.love \
+            --listing .bazinga/work/love-listing.txt \
+            --version 0.8.89
+
+      - name: Build ARM64 AppImage
+        run: |
+          bash scripts/build_linux_arm64.sh \
+            --version 0.8.89 \
+            --game-love .bazinga/work/game.love
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Gen2Recomped-linux-arm64
+          path: dist/linux-arm64/*.AppImage
+          if-no-files-found: error
