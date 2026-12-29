@@ -8,7 +8,7 @@
 #
 # This image is arch-native: build it on an aarch64 host (Raspberry Pi 5,
 # ubuntu-24.04-arm runner, Apple Silicon Docker) — no qemu emulation.
-FROM debian:bullseye
+FROM debian:bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive
 
