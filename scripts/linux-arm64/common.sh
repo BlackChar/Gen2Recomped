@@ -104,7 +104,7 @@ APPIMAGE_RUNTIME_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78
 # AppImage cover Raspberry Pi OS bullseye/bookworm/trixie, Ubuntu 20.04+ and
 # the aarch64 handheld distros. Building on a newer base would silently
 # restrict the artifact to that base and newer.
-BUILDER_BASE_IMAGE="debian:bullseye"
+BUILDER_BASE_IMAGE="debian:bookworm"
 # Lowercase, and deliberately NOT derived from APP_NAME: a Docker/OCI
 # repository name may only contain lowercase letters, digits and separators,
 # so "Gen2Recomped-linux-arm64-builder" is rejected outright with
