@@ -26,7 +26,7 @@ local M = {}
 M.stats = { solved = 0, failed = 0, hooks = 0, why = nil, cached = 0 }
 M.byFile = {}                                   -- model file -> solved poses (or false)
 M.live = setmetatable({}, { __mode = "k" })     -- skeleton -> { P = poses, a, b, k, w }
-M.ORDER = { "crouch", "launch", "tuck", "fall", "land", "stride" } -- jump2: + stride
+M.ORDER = { "crouch", "launch", "tuck", "fall", "land", "stride", "sit", "cling", "sitw", "perch", "hold", "glide", "glideflare" } -- jump2: + stride; ride2: + sit, cling
 
 local abs, sqrt, max, min = math.abs, math.sqrt, math.max, math.min
 
@@ -55,16 +55,29 @@ end
 -- and back; the arms stay ours) - used when the model has one; otherwise the lean + the legs' IK make the crouch
 M.KEYS = {
   crouch = { lean = 0.34, hand = { 0.08, -0.36, -0.14 }, foot = { 0, 0.15, 0.03 }, dip = 0.42 },
-  launch = { lean = -0.04, hand = { 0.06, 0.30, 0.15 }, foot = { 0, -0.01, -0.05 } },
-  tuck = { lean = 0.16, hand = { 0.13, -0.04, 0.24 }, foot = { 0, 0.25, 0.10 } },
-  fall = { lean = 0.04, hand = { 0.30, 0.08, 0.05 }, foot = { 0, 0.07, 0.07 } },
+  launch = { lean = -0.06, hand = { 0.07, 0.31, 0.13 }, hand_l = { 0.09, 0.26, 0.17 }, hand_r = { 0.06, 0.33, 0.10 }, foot = { 0, -0.01, -0.06 }, foot_l = { 0, 0.03, -0.02 }, foot_r = { 0, -0.01, -0.09 } }, -- ride2: one arm and one leg ahead, not a mirror image
+  tuck = { lean = 0.16, hand = { 0.13, -0.04, 0.24 }, hand_l = { 0.16, 0.00, 0.20 }, hand_r = { 0.11, -0.07, 0.25 }, foot = { 0, 0.25, 0.10 }, foot_l = { 0, 0.26, 0.12 }, foot_r = { 0, 0.21, 0.05 } }, -- ride2
+  fall = { lean = 0.05, hand = { 0.30, 0.08, 0.05 }, hand_l = { 0.29, 0.13, 0.03 }, hand_r = { 0.29, 0.06, 0.08 }, foot = { 0, 0.07, 0.07 }, foot_l = { 0, 0.05, 0.09 }, foot_r = { 0, 0.10, 0.03 } }, -- ride2
   land = { lean = 0.40, hand = { 0.13, -0.22, 0.19 }, foot = { 0, 0.19, 0.04 }, dip = 0.58 },
   -- jump2: the STRIDE of a running leap (layered over launch / tuck on a forward jump): the lead knee up and forward, the
   -- trailing leg back, the arms opposite (the far arm forward)
   stride = { lean = 0.14, hand = { 0.08, 0.04, 0.05 }, hand_l = { 0.07, -0.06, -0.20 }, hand_r = { 0.07, 0.14, 0.24 },
     foot = { 0, 0.12, 0 }, foot_l = { 0, 0.24, 0.18 }, foot_r = { 0, 0.08, -0.17 } },
+  -- ride2: astride a POKeMON's back (hm/Ride2): SIT = the knees out and forward, the hands on its neck; CLING = held close, the
+  -- arms up round its neck, the knees in
+  sit = { lean = 0.12, hand = { -0.03, -0.20, 0.23 }, foot = { 0.17, 0.21, 0.08 } },
+  --   SITW = on a broad back, the legs out to the sides; PERCH = on a back too wide to straddle: sat on it, the knees up before
+  --   him, leaning on his hands; HOLD = on a small one: he lies along it, arms round its neck, the legs trailing (hm/Ride2 tips the body)
+  sitw = { lean = 0.14, hand = { 0.00, -0.23, 0.21 }, foot = { 0.29, 0.29, 0.08 } },
+  perch = { lean = 0.04, hand = { 0.13, -0.31, -0.07 }, foot = { 0.09, 0.40, 0.25 }, foot_l = { 0.10, 0.42, 0.20 }, foot_r = { 0.08, 0.38, 0.29 } },
+  hold = { lean = -0.12, hand = { 0.03, 0.12, 0.23 }, foot = { 0.05, 0.00, -0.02 }, foot_l = { 0.05, 0.02, -0.06 } },
+  -- glide1: under the glider - both hands on the bar before his face, the legs trailing; FLARE = the feet swung forward to land
+  glide = { lean = -0.04, hand = { 0.06, 0.17, 0.23 }, bar = { 0.25, 1.00, 0.24 }, foot = { -0.01, 0.05, -0.17 }, foot_l = { -0.01, 0.03, -0.20 }, foot_r = { -0.01, 0.09, -0.13 } },
+  glideflare = { lean = 0.02, hand = { 0.06, 0.24, 0.19 }, bar = { 0.25, 1.09, 0.20 }, foot = { 0.01, 0.09, 0.17 }, foot_l = { 0.01, 0.06, 0.12 }, foot_r = { 0.01, 0.12, 0.21 } },
+  cling = { lean = 0.22, hand = { -0.05, 0.10, 0.26 }, foot = { 0.13, 0.20, 0.15 } },
 }
 M.ITER = 60
+M.SHOULDER = 0.78 -- glide1: H units
 
 -- coordinate descent over the rotation channels of `js` so the world position of joint `e` reaches (tx, ty, tz)
 local function ik(skel, base, fixed, js, e, tx, ty, tz, lim, wy)
@@ -108,10 +121,22 @@ function M.parts(skel, base)
   local kids = {}
   for i = 1, n do local p = skel.joints[i].parent; if p and p > 0 then kids[p] = (kids[p] or 0) + 1 end end
   local hand, feet = {}, {}
+  -- glide1: an arm begins at the SHOULDER. Wes's coat tail hangs farther out than his left hand: it was taken for the hand (the
+  -- left arm hung down in every pose, the coat stuck out). A leaf whose chain begins lower is only taken when no arm is found.
+  local high = {}
+  for i = 1, n do
+    if not kids[i] then
+      local x = pos(W[i])
+      local j, top = skel.joints[i].parent, nil
+      while j and j > 0 do local jx, jy = pos(W[j]); if abs(jx) < abs(x) * 0.15 then break end; top = jy; j = skel.joints[j].parent end
+      if top and top > minY + H * M.SHOULDER then high[i] = true; high[x > 0 and "l" or "r"] = true end
+    end
+  end
+  local function arm(i, x) return M.OLD_HANDS or high[i] or not high[x > 0 and "l" or "r"] end
   for i = 1, n do
     if not kids[i] then
       local x, y = pos(W[i])
-      if y > minY + H * 0.3 and y < hy - H * 0.05 then
+      if arm(i, x) and y > minY + H * 0.3 and y < hy - H * 0.05 then
         if x > 0 and (not hand.l or x > hand.lx) then hand.l, hand.lx = i, x end
         if x < 0 and (not hand.r or x < hand.rx) then hand.r, hand.rx = i, x end
       end
@@ -237,7 +262,9 @@ function M.solveKey(skel, base, P, key, dipDelta)
     local sx, sy, sz = pos(skel.world[P.arms[side][1]])
     local out = (sx >= 0) and 1 or -1
     local kh = K["hand_" .. side] or K.hand -- jump2: a key may pose each side apart (the stride)
-    local o, e = ik(skel, base, off, P.arms[side], P.hand[side], sx + out * kh[1] * H, sy + kh[2] * H, sz + kh[3] * H, 2.6)
+    local tx, ty, tz = sx + out * kh[1] * H, sy + kh[2] * H, sz + kh[3] * H
+    if K.bar then tx, ty, tz = out * K.bar[1] * H, P.minY + K.bar[2] * H, K.bar[3] * H end -- glide1: both hands on one level bar (H units: half its grip, its height, before him)
+    local o, e = ik(skel, base, off, P.arms[side], P.hand[side], tx, ty, tz, 2.6)
     for j, v in pairs(o) do off[j] = v end
     worst = max(worst, e / H)
   end
@@ -247,7 +274,7 @@ function M.solveKey(skel, base, P, key, dipDelta)
       evalWith(skel, base, {})
       local fx, fy, fz = pos(skel.world[P.feet[side]])
       local kf = K["foot_" .. side] or K.foot -- jump2
-      local o, e = ik(skel, base, off, js, P.feet[side], fx, fy + kf[2] * H, fz + kf[3] * H, 2.2, 2)
+      local o, e = ik(skel, base, off, js, P.feet[side], fx + (fx >= 0 and 1 or -1) * kf[1] * H, fy + kf[2] * H, fz + kf[3] * H, 2.2, 2)
       for j, v in pairs(o) do off[j] = v end
       worst = max(worst, e / H)
     end
@@ -320,6 +347,44 @@ local function hook(skel, chan, clip, frame)
     local c = chan[pp.spine]
     c[pp.leanCh] = c[pp.leanCh] + L.lean * pp.leanSgn * w
   end
+  M.follow(L, chan)
+end
+
+-- ride2 (user 2026-12-30: "a better jump animation for wes ... and a smoother jump while keeping the same height"): the joints
+-- FOLLOW the pose with a little weight of their own (M.soft: per second; the arms, last in line, a touch slower) instead of
+-- standing in it at once: no key is ever snapped to, and the limbs swing through. One step a frame however often it is posed.
+M.SOFT, M.SOFT_ARM = 26, 17
+function M.follow(L, chan)
+  local t = love and love.timer and love.timer.getTime and love.timer.getTime() or nil
+  local S = L.soft
+  if not (L.smooth and t) then L.soft = nil; return end
+  if not S or t - S.t > 0.25 then -- (just begun: from what is on screen)
+    S = { t = t }
+    for i, c in ipairs(chan) do S[i] = { c[1], c[2], c[3] } end
+    L.soft = S
+    return
+  end
+  local dt = t - S.t
+  S.t = t
+  local kb, ka = 1 - math.exp(-dt * M.SOFT), 1 - math.exp(-dt * M.SOFT_ARM)
+  local arm = L.P and L.P.parts and L.P.parts.armSet or {}
+  for i, c in ipairs(chan) do
+    local s = S[i]
+    if s then
+      local k = arm[i] and ka or kb
+      for q = 1, 3 do
+        local d = wrap(c[q] - s[q])
+        s[q] = s[q] + d * k
+        c[q] = s[q]
+      end
+    end
+  end
+end
+-- the follow-through on (a jump) or off (every other pose is shown as it is)
+function M.smooth(actor, on)
+  local skel = M.skeletonOf(actor)
+  local L = skel and M.live[skel]
+  if L then L.smooth = on or nil; if not on then L.soft = nil end end
 end
 M.hook = hook
 

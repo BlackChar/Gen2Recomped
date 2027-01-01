@@ -38,6 +38,8 @@ M.KEYS = { j = true }
 M.PAD = {} -- jump2: no pad button (LB = BUILD's THROW); the pad jump is a tap of the left trigger (M.ltTick)
 M.CROUCH_T = 0.12
 M.LAND_T = 0.20
+M.RISE_T = 0.10        -- ride2: s the body takes out of the crouch
+M.TAIL_T = 0.20        -- ride2: s the landing pose fades on after his feet are free again
 M.CROUCH_DROP = 0.13   -- H units: the body's dip at the take-off
 M.LAND_DROP = 0.17
 M.TAKEOFF_SOUND = 0x3C5  -- the disc's short sound the bike's JUMP plays (by reference)
@@ -167,10 +169,16 @@ local function angDiff(a, b) local d = (b - a) % 360; if d > 180 then d = d - 36
 local function turnTo(cur, want, maxStep) local d = angDiff(cur or 0, want); if abs(d) <= maxStep then return want end; return (cur or 0) + (d > 0 and maxStep or -maxStep) end
 
 -- people as cylinders for the planner ({ x, z, r, y, h })
-local function cylinders(f)
+local cylinders
+function M.cylinders(f) return cylinders(f) end -- glide1
+function cylinders(f)
   local out = {}
   for _, n in ipairs(f.npcs or {}) do
-    if (n.radius or 0) > 0 and not n.hidden and n.x then out[#out + 1] = { n.x, n.z, n.radius, -1e6, 2e6 } end -- (nobody is jumped over: a person stops the body at any height)
+    if (n.radius or 0) > 0 and not n.hidden and n.x then -- (a person stops the body at any height; obuild3: unless the feet clear his head - `top`, JumpPhys.OVER3)
+      local okH, H = pcall(Pose.heightOf, n)
+      H = max((okH and tonumber(H)) or 0, n.height or 17)
+      out[#out + 1] = { n.x, n.z, n.radius, -1e6, 2e6, y = n.y, top = n.y and n.y + H or nil }
+    end
   end
   -- ROAD-HM's unbroken road cracks / drifts (their colliders do not reach the road's collision: RoadHm1.BLOCK_R)
   local HO = package.loaded["src.colosseum.plus.hm.HmObstacles"]
@@ -185,6 +193,7 @@ end
 
 -- ---- start a jump ------------------------------------------------------------------------------------------------------
 function M.request(session, how)
+  do local okG, took = pcall(function() return require("src.colosseum.plus.glide.Glide1").press(session, how) end); if okG and took then return true end end -- glide1: the button again in the air = the glider
   M.stats.requests = M.stats.requests + 1
   local f = session and session.field and session.field:field()
   local ok, why = M.canJump(session, f)
@@ -478,9 +487,12 @@ function M.tick(session, f, dt)
     M.st = nil
     st = nil
   end
+  M.tailStep(f, dt) -- ride2
+  do local okG, eG = pcall(function() require("src.colosseum.plus.glide.Glide1").tick(session, f, dt) end); if not okG then M.glideError = tostring(eG) end; st = M.st end -- glide1: stamina, what is left after a room change
   if st then
     M.step(st, dt)
     M.preview = nil
+    local gl = st.glide; if gl and gl.floor and M.st == st then M.preview = { x = p.x, y = gl.floor, z = p.z, level = false } end -- glide1: the ground under him
     local fl = M.AIR_STEER and st.phase == "air" and st.area and st.fly -- jump2: the ring follows the steered landing
     if fl and fl.land then M.preview = { x = fl.land[1], y = fl.land[2], z = fl.land[3], level = abs(fl.land[2] - st.y0) > Phys.STEP } end
   else
@@ -545,6 +557,7 @@ function M.steer(st, f, dt, x, y, z, vx, vz, vy)
 end
 
 function M.step(st, dt)
+  if st.glide then return require("src.colosseum.plus.glide.Glide1").step(M, st, dt) end -- glide1: under the glider (plus/glide)
   local f, p, plan = st.f, st.f.player, st.plan
   st.t = st.t + dt
   if f.autoMove ~= st.auto then f.autoMove = st.auto end
@@ -557,6 +570,7 @@ function M.step(st, dt)
     p.y = st.y0 - M.CROUCH_DROP * H * Pose.ease(u)
     if M.AIR_STEER then p.facing = st.turnFrom + angDiff(st.turnFrom or 0, st.facing or 0) * Pose.ease(u) end -- jump2: turned, not snapped
     if p.setRole then p:setRole("idle") end
+    pcall(Pose.smooth, p, true) -- ride2
     pcall(Pose.set, p, "crouch", "crouch", 0, Pose.ease(u), nil, 0, (M.AIR_STEER and st.plan.mode ~= "hop") and 0.06 * Pose.ease(u) or 0)
     camFollow(f, st, dt, st.y0)
     if u >= 1 then
@@ -576,7 +590,8 @@ function M.step(st, dt)
       x, y, z, vx, vz, vy, fl = M.steer(st, f, dt, x, y, z, vx, vz, vy)
       u = min(1, st.t / max(1e-3, fl.T))
     end
-    p.x, p.y, p.z = x, y, z
+    -- ride2: up out of the crouch (the dip was gone in one frame: a pop of 2 u); the arc and its height are the plan's
+    p.x, p.y, p.z = x, y - M.CROUCH_DROP * H * (1 - Pose.ease(st.t / M.RISE_T)), z
     if M.AIR_STEER then
       local sp = sqrt(vx * vx + vz * vz)
       -- (a drift backward is a back-pedal: no spin round in the air)
@@ -633,7 +648,7 @@ function M.step(st, dt)
       -- jump2: from the pose the air left off at into the landing squash (no pop), then the clip back
       local q = st.pose
       local kc = Pose.ease(u / 0.3)
-      pcall(Pose.set, p, q[1], q[2], q[3], 1 - Pose.ease((u - 0.4) / 0.6), "land", max(q[4] == "land" and q[5] or 0, kc), (st.lean or 0) * (1 - u))
+      pcall(Pose.set, p, q[1], q[2], q[3], 1 - (1 - M.TAIL_W) * Pose.ease((u - 0.35) / 0.65), "land", max(q[4] == "land" and q[5] or 0, kc), (st.lean or 0) * (1 - u)) -- ride2: (was all gone at u 1)
     else
       local A, B, k = Pose.timeline("land", u)
       pcall(Pose.set, p, A, B, k, 1 - Pose.ease((u - 0.4) / 0.6))
@@ -641,12 +656,27 @@ function M.step(st, dt)
     camFollow(f, st, dt, land[2])
     if u >= 1 then
       p.y = land[2]
-      pcall(Pose.clear, p)
+      if M.AIR_STEER and st.pose then M.tail = { p = p, f = f, t = 0, q = st.pose } else pcall(Pose.smooth, p, false); pcall(Pose.clear, p) end -- ride2
       if f.autoMove == st.auto then f.autoMove = nil end
       M.st = nil
       M.after = { t = 0.35, camY = st.camY }
     end
   end
+end
+
+-- ride2: the last of the landing pose fades into his walk (input is his already)
+M.TAIL_W = 0.34
+function M.tailStep(f, dt)
+  local a = M.tail
+  if not a then return end
+  a.t = a.t + (dt or 0)
+  local gone = a.f ~= f or not f or f.player ~= a.p
+  if gone or M.st or a.t >= M.TAIL_T then
+    M.tail = nil
+    if not M.st then pcall(Pose.smooth, a.p, false); pcall(Pose.clear, a.p) end
+    return
+  end
+  pcall(Pose.set, a.p, a.q[1], a.q[2], a.q[3], M.TAIL_W * (1 - Pose.ease(a.t / M.TAIL_T)), "land", 1, 0)
 end
 
 -- a walk off a road jump block / a ledge in a jump room: eased into a fall (the field put Wes on the land below at once)
@@ -713,6 +743,7 @@ end
 
 -- ---- input (PlusBoot's "-- jump1" lines) -----------------------------------------------------------------------------
 function M.keypressed(session, key)
+  do local okG, took = pcall(function() return require("src.colosseum.plus.glide.Glide1").key(session, key) end); if okG and took then return true end end -- glide1
   if not M.KEYS[key] then return false end
   if love and love.keyboard and love.keyboard.isDown("lctrl", "rctrl", "lalt", "ralt") then return false end
   return M.request(session, "key") and true or false
@@ -790,6 +821,7 @@ end
 
 -- jump2: no pad BUTTON jumps (LB is BUILD's THROW, RB its swing, X its menu, Y FLY, L3 / R3 its cycles): kept for the hook
 function M.gamepadpressed(session, b)
+  do local okG, took = pcall(function() return require("src.colosseum.plus.glide.Glide1").pad(session, b) end); if okG and took then return true end end -- glide1
   if not M.PAD[b] then return false end
   return M.request(session, "pad") and true or false
 end
@@ -863,6 +895,7 @@ function M.useful(session, f)
 end
 
 function M.touchpressed(session, id, x, y)
+  do local okG, took = pcall(function() return require("src.colosseum.plus.glide.Glide1").touch1(session, x, y) end); if okG and took then return true end end -- glide1
   local f = session and session.field and session.field:field()
   local b = M.button(session, f)
   if not b then return false end
@@ -889,9 +922,12 @@ M.project = project
 function M.draw(session)
   local f = session and session.field and session.field:field()
   if not (f and f.layout) then return end
+  do local okG, eG = pcall(function() require("src.colosseum.plus.glide.GlideLook1").draw(session) end); if not okG then M.glideDrawError = tostring(eG) end end -- glide1: the stamina ring, the GLIDE button
   local g = love.graphics
   local L = f:layout()
-  if #M.parts > 0 and f.viewProj then
+  local FX9 = package.loaded["src.colosseum.plus.fx.FieldFx"] -- cpfxp1: the dust was painted in the 3D pass (behind walls and people too)
+  if FX9 and FX9.jumpFrame then FX9.jumpFrame = nil
+  elseif #M.parts > 0 and f.viewProj then
     local img
     local FW = package.loaded["src.colosseum.follow.Follow"]
     if FW and FW.smokeImage then local okI, im = pcall(FW.smokeImage); if okI then img = im end end

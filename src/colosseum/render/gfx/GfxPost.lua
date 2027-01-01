@@ -93,9 +93,19 @@ local function sync(on)
 end
 M.sync = sync
 
+local D60 = require("src.colosseum.render.gfx.GfxDroid60") -- droid60
+local keepOld = false -- droid60: this pass blends onto the target (the bloom's way up)
+local tileGpu -- droid60: phones only
 local function pass(target, sh, src, sends)
   local g = love.graphics
   g.setCanvas(target)
+  -- tilegarbage1 (user, Android: blocks of black / green noise in a battle; then a black screen with NEXT-GEN on): droid60
+  -- told a phone's driver here that the target's old content is not needed (love's discard; for a day a clear). Off: the
+  -- target is left alone, as before droid60. D60.DISCARD = true (off by default) is the clear, for measuring only.
+  if D60.DISCARD and not keepOld then
+    if tileGpu == nil then tileGpu = require("src.colosseum.render.gfx.Gfx").caps().phone == true end
+    if tileGpu then g.clear(0, 0, 0, 1, false, false) end
+  end
   g.setShader(sh)
   if sends then for k, v in pairs(sends) do if not sh:hasUniform(k) then -- optimised out: skip
     elseif type(v) == "table" and v.rows then sh:send(k, "row", v.rows) elseif type(v) == "table" and v.array then sh:send(k, unpack(v)) else sh:send(k, v) end end end
@@ -110,6 +120,7 @@ local function kernel() if not KERNEL then KERNEL = Sh.kernel(16); KERNEL.array 
 -- st: the frame (Gfx): scene, depth, normal, proj, invProj, eff, owner, dofFocus
 -- returns true when the scene canvas was rewritten
 function M.run(st)
+  keepOld = false -- droid60 (an error inside the bloom's way up must not leave it on)
   local g = love.graphics
   g.push("all")
   local ok, r = pcall(M._run, st)
@@ -339,23 +350,28 @@ function M._run(st)
         levels[i] = c
       end
       g.setBlendMode("add", "premultiplied")
+      keepOld = true -- droid60
       for i = #levels, 2, -1 do
         local src = levels[i]
         local sw, shh = src:getDimensions()
         pass(levels[i - 1], up, src, { hp = { 0.5 / sw, 0.5 / shh }, gain = 1.0 })
       end
+      keepOld = false -- droid60
       g.setBlendMode("replace", "premultiplied")
       bloomTex = levels[1]
     end
     done("bloom")
   end
+  -- droid60: nothing to sharpen and the picture is not in the scene canvas already: the last pass writes the scene
+  -- canvas itself (was: into a picture of its own, then a full-screen copy)
+  local direct = D60.POST and (fxaa or tone) and not sharp
   -- 6. tone map + grade (+ bloom) -> LDR
   if tone then
     local sh = shader("TONEMAP")
     if sh then
       local mode = eff.tonemap == "aces" and 2 or (eff.tonemap == "neutral" and 1 or 0)
       local mg, ms = require("src.colosseum.render.gfx.GfxMood10").uniforms(eff, st.roomName) -- round 10: AREA MOOD
-      local l1 = canvas("ldr1", W, H, "normal")
+      local l1 = (direct and not fxaa and cur ~= scene) and scene or canvas("ldr1", W, H, "normal") -- droid60: direct
       pass(l1, sh, cur, { bloomTex = bloomTex or cur, bloomOn = bloomTex and 1 or 0, bloomGain = st.hdr and 0.32 or 0.22,
         exposure = expo, mode = mode, grade = eff.grade and 1 or 0, fullSize = { W, H },
         guardTex = guardTex or cur, guardOn = guardTex and 1 or 0,
@@ -368,7 +384,7 @@ function M._run(st)
   if fxaa then
     local sh = shader("FXAA")
     if sh then
-      local l2 = canvas((pool.ldr1 and cur == pool.ldr1.c) and "ldr2" or "ldr1", W, H, "normal")
+      local l2 = (direct and cur ~= scene) and scene or canvas((pool.ldr1 and cur == pool.ldr1.c) and "ldr2" or "ldr1", W, H, "normal")
       pass(l2, sh, cur, { px = { 1 / W, 1 / H } })
       cur = l2
     end

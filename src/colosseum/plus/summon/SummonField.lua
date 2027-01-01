@@ -334,8 +334,7 @@ function M.sayLog(p, f, r)
     local sm = D.SUMMON[e.sid]
     local egg = ""
     if e.egg then
-      local okN, nm = pcall(function() return require("src.colosseum.plus.daycare.DayCarePlus").speciesName(f, e.egg) end)
-      egg = (" - an EGG of %s%s"):format(okN and nm or ("#" .. e.egg), e.shiny and " (it glitters)" or "")
+      egg = " - an EGG" .. (e.shiny and " (it glitters)" or "") -- eg1: (never who is in it)
     end
     p.say("summon.log_line", { d = os.date("%m-%d %H:%M", e.t), mon = sm and sm.name or e.sid, t = romanOf(e.tier), res = e.res == "won" and "WON" or "LOST", egg = egg })
   end
@@ -459,6 +458,10 @@ function M.scene(p, f, rec, key, sm, t)
   p.lock()
   if hasCam then p.sceneBars(true) end
   M.startFx(key, rec, "charge")
+  pcall(function() -- cpfxp3: the boss's model is asked for as the offering burns, so it stands there when the light goes (it was asked for only then)
+    local fr = require("src.colosseum.follow.Follow").recFor(f, { species = sm.species, pid = 0, name = sm.name })
+    if fr then require("src.colosseum.follow.FollowLoad").request(f, fr) end
+  end)
   sound(f, M.SOUNDS.charge)
   signalShot(p, rec, "medium", 25, 14, 0, 0.5)
   p.say("summon.scene_1", { mon = sm.name, t = romanOf(t) })
@@ -726,7 +729,11 @@ function M.draw3d(st, f, vp, view, opts)
     -- the crystal's glow (violet when ready, a low ember while it rests)
     local gx, gy, gz = P.spot(rec, "crystal")
     local pulse = 0.75 + 0.25 * sin(tm * 2.4 + pl.n)
-    if ready then F.billboard(vp, gx, gy, gz, 9 * pulse, 0.7, 0.5, 1, 0.55, true); F.billboard(vp, gx, gy, gz, 3.5, 1, 0.95, 1, 0.9, true)
+    local K9 = require("src.colosseum.plus.fx.FieldFx") -- cpfxp2: the crystal's light through the painter (gone near the eye, one draw with the rest)
+    if K9.on() then -- cpfxp2
+      if ready then K9.sprite("glow", gx, gy, gz, 11 * pulse, 0.5, 0.62, 0.42, 1, 0.5, 1); K9.sprite("blink", gx, gy, gz, 3.4 + pulse, 0.3, 1, 0.95, 1, 0.9, 1)
+      else K9.sprite("glow", gx, gy, gz, 5.5, 0.5, 0.9, 0.35, 0.15, 0.4 * pulse, 1) end
+    elseif ready then F.billboard(vp, gx, gy, gz, 9 * pulse, 0.7, 0.5, 1, 0.55, true); F.billboard(vp, gx, gy, gz, 3.5, 1, 0.95, 1, 0.9, true)
     else F.billboard(vp, gx, gy, gz, 5, 0.9, 0.35, 0.15, 0.4 * pulse, true) end
     if e then
       local x, y, z = P.spot(rec, "centre")
@@ -734,12 +741,14 @@ function M.draw3d(st, f, vp, view, opts)
       -- THE PILLAR: stacked glows up from the dais centre, widening as it climbs
       local hgt = (e.phase == "charge") and 60 + 140 * k or 260
       local steps = 18
-      for i = 0, steps do
+      local PF = require("src.colosseum.plus.fx.PillarFx") -- cpfxp2: the column, the ribbons, the circle of signs, the running ring (one mesh, one draw)
+      local new = PF.on() and PF.draw(vp, view, x, y, z, e.phase, e.t, tm) -- cpfxp2
+      for i = 0, new and -1 or steps do -- cpfxp2 (was 0, steps)
         local u = i / steps
         local fl = 0.8 + 0.2 * sin(tm * 9 + i)
         F.billboard(vp, x, y + 2 + u * hgt, z, (13 + u * 24) * fl, 0.85, 0.7, 1, 0.3 * k * (1 - u * 0.7), true)
       end
-      F.billboard(vp, x, y + 8, z, 34 * k, 1, 0.9, 0.7, 0.45 * k, true)
+      if not new then F.billboard(vp, x, y + 8, z, 34 * k, 1, 0.9, 0.7, 0.45 * k, true) end -- cpfxp2 (the guard)
     end
   end
   G.pop()
@@ -770,7 +779,7 @@ function M.journalLines(r, f)
   for k = #r.log, max(1, #r.log - 2), -1 do
     local e = r.log[k]
     local sm = D.SUMMON[e.sid]
-    out[#out + 1] = { ("%s  %-10s TIER %-3s %s%s"):format(os.date("%m-%d %H:%M", e.t), sm and sm.name or tostring(e.sid), romanOf(e.tier), e.res == "won" and "WON" or "LOST", e.egg and ("  EGG: " .. M.speciesName(f, e.egg) .. (e.shiny and " *" or "")) or ""), e.res == "won" and "white" or "dim" }
+    out[#out + 1] = { ("%s  %-10s TIER %-3s %s%s"):format(os.date("%m-%d %H:%M", e.t), sm and sm.name or tostring(e.sid), romanOf(e.tier), e.res == "won" and "WON" or "LOST", e.egg and ("  EGG" .. (e.shiny and " *" or "")) or ""), e.res == "won" and "white" or "dim" }
   end
   return out
 end

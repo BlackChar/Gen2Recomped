@@ -24,6 +24,7 @@ M.stats = { models = 0, failed = 0, boxes = 0 }
 function M.model(plusField, f, e)
   local content = plusField and plusField.content and plusField:content() or nil
   local ok, m, why = pcall(Pieces.fieldModel, f, e.piece, tonumber(e.scale) or 1, content, e) -- assets round 2: e (a kit piece's overrides)
+  M.state.content = content -- cpmodel2: for the far version (assets/PieceLod)
   if not ok then M.stats.failed = M.stats.failed + 1; return nil, nil, "piece " .. tostring(e.piece) .. ": " .. tostring(m) end
   if not m then M.stats.failed = M.stats.failed + 1; return nil, nil, "piece " .. tostring(e.piece) .. ": " .. tostring(why) end
   M.stats.models = M.stats.models + 1
@@ -52,21 +53,32 @@ local function roomColl(f, needBox)
   return f.coll
 end
 
+-- collfit1: how far the floor stands over the actor's own zero (a rock set into the ground: > 0, a thing on a wall: < 0)
+function M.sunkOf(f, a, sh)
+  if not (sh and a.y and f.coll and f.coll.floorAt) then return 0 end
+  local ok, y = pcall(f.coll.floorAt, f.coll, a.x, a.z, a.y + math.min(24, (sh.h or 10) * 0.8), 0)
+  return ok and y and y - a.y or 0
+end
+
 -- after PlusField made the actor `a` for prop `e`
 function M.place(f, e, a)
   pcall(require("src.colosseum.plus.foliage.FieldFoliage").attach, f, a, e.piece, e.id) -- cptrees1: a C+ library tree draws as a leaf-card tree (plus/foliage/FieldFoliage)
+  pcall(require("src.colosseum.plus.assets.PieceLod").attach, f, a, e, M.state.content) -- cpmodel2: a thinner far version, when the library has one
   local sh = M.shape(a.m, e)
   a.plusShape = sh
   a.height = math.max(4, sh.h or a.height or 10)
-  if e.solid == false or sh.kind == "none" then a.radius = 0; return end
-  if sh.kind == "cyl" then a.radius = sh.r; return end
+  local fit = require("src.colosseum.plus.assets.CollFit").prop(f.rec and f.rec.name, e, sh, a.m and a.m.piece, M.sunkOf(f, a, sh)) -- collfit1: the model's own outline
+  if not fit and (e.solid == false or sh.kind == "none") then a.radius = 0; return end
+  if not fit and sh.kind == "cyl" then a.radius = sh.r; return end
   -- a box: the actor itself does not push (radius 0); the room's collision does
   a.radius = 0
   local st = M.state
   if st.room ~= f.rec then st.room, st.boxes, st.coll = f.rec, {}, nil end
   local rr = math.rad(a.facing or 0)
   local c, s = math.cos(rr), math.sin(rr)
-  if sh.kind == "boxes" then -- polish3: one box per listed part (a bridge's two rails; its deck stays walkable)
+  if fit then -- collfit1
+    for k, q in ipairs(require("src.colosseum.plus.assets.CollFit").at(fit, a.x, a.z, a.facing)) do st.boxes[("piece_%s_c%d"):format(tostring(e.id), k)] = q end
+  elseif sh.kind == "boxes" then -- polish3: one box per listed part (a bridge's two rails; its deck stays walkable)
     for k, b in ipairs(sh.list or {}) do st.boxes[("piece_%s_b%d"):format(tostring(e.id), k)] = Pieces.boxAt(b, a.x, a.z, a.facing) end
   elseif math.abs(c * s) > 0.01 then
     -- assets round 2b: a TURNED box (a building at 15 / 30 deg): its axis-aligned bounds would swallow the space in
@@ -181,6 +193,7 @@ end
 function M.frame(f)
   local st = M.state
   if f and st.room and st.room == f.rec and f.npcs ~= st.npcs then st.npcs = f.npcs; dropGone(f, st) end
+  pcall(require("src.colosseum.plus.assets.PieceLod").frame, f) -- cpmodel2
   M.tick(f)
 end
 
@@ -189,7 +202,7 @@ function M.refresh(f, e, a)
   local st = M.state
   local id = "piece_" .. tostring(e.id)
   if st.boxes[id] then st.boxes[id] = nil; if st.coll then st.coll:setDyn(id, nil) end end
-  for k in pairs(st.boxes) do if k:sub(1, #id + 2) == id .. "_c" then st.boxes[k] = nil; if st.coll then st.coll:setDyn(k, nil) end end end -- (round 2b: turned-box circles)
+  for k in pairs(st.boxes) do if k:sub(1, #id + 2) == id .. "_c" or k:sub(1, #id + 2) == id .. "_b" --[[ cpcoll1: + a "boxes" shape's parts ]] then st.boxes[k] = nil; if st.coll then st.coll:setDyn(k, nil) end end end -- (round 2b: turned-box circles)
   if a then M.place(f, e, a) end
 end
 

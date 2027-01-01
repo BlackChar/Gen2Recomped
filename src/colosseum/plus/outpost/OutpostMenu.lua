@@ -130,7 +130,7 @@ function M.rows(f)
     end
     local wk = mm.worker
     local rate, why = W.rate(rec.bd.machine, wk, mm.hand)
-    rows[#rows + 1] = { text = "WORKER: " .. (wk and (tostring(wk.name):upper() .. " Lv" .. tostring(wk.level)) or "none"), right = wk and ("rate %.2f%s"):format(rate, (wk.shift or 0) >= D.WORK.tire and " TIRED" or "") or "",
+    rows[#rows + 1] = { text = "WORKER: " .. (wk and (tostring(wk.name):upper() .. " Lv" .. tostring(wk.level)) or "none"), right = wk and ("rate %.2f%s"):format(rate * (mm.boost or 1), (wk.shift or 0) >= D.WORK.tire and " TIRED" or "") or "",
       on = true, desc = ("%s runs on %s (helpers: %s). A chooses a party POKeMON."):format(mc.title, table.concat(mc.power, "/"), #mc.alt > 0 and table.concat(mc.alt, "/") or "none"),
       act = function() m.panel = { kind = "assign", n = m.panel.n, sel = 1, scroll = 0, back = m.panel } end }
     if not mc.generator and not mc.grows then
@@ -335,6 +335,7 @@ function M.turntable(f, ref, scale, x, y, w, h)
   local g = love.graphics
   M.tt = M.tt or {}
   local okP, m = true, M.tt[ref]
+  if m == nil then local okW, w = pcall(function() return require("src.colosseum.plus.assets.PieceStore3").want(f, ref, scale or 1) end); if okW and w == "pending" then return end end -- obuild3: the worker is cutting it
   if m == nil then okP, m = pcall(require("src.colosseum.plus.assets.Pieces").fieldModel, f, ref, scale or 1, OP().session().watcher.content); m = (okP and m and m.mesh) and m or false; M.tt[ref] = m end
   if not m then return end
   local cw, ch = math.floor(w), math.floor(h)
@@ -350,14 +351,13 @@ function M.turntable(f, ref, scale, x, y, w, h)
   local view = MM.lookAt(ex, cy + r * 0.45, ez, cx, cy, cz)
   local proj = MM.perspective(math.rad(40), cw / ch, 0.5, dist * 4 + 50)
   local lights = { amb = { 0.55, 0.55, 0.55 }, inf = { { 0.4, 0.7, 0.5, 0.75, 0.72, 0.65 } } }
-  g.push("all")
-  g.origin(); g.setScissor()
-  g.setCanvas({ M.ttCanvas, depth = true })
-  g.clear(0.12, 0.1, 0.08, 1, true, 1)
-  g.setColor(1, 1, 1, 1)
-  pcall(m.mesh.draw, m.mesh, MM.mul4(proj, view), { flipY = -1, texMatrix = true, view = view, lights = lights })
-  g.setCanvas()
-  g.pop()
+  require("src.core.GfxStack").run(function() -- canvasleak1
+    g.origin(); g.setScissor()
+    g.setCanvas({ M.ttCanvas, depth = true })
+    g.clear(0.12, 0.1, 0.08, 1, true, 1)
+    g.setColor(1, 1, 1, 1)
+    m.mesh:draw(MM.mul4(proj, view), { flipY = -1, texMatrix = true, view = view, lights = lights })
+  end)
   g.setColor(1, 1, 1, 1)
   g.draw(M.ttCanvas, x, y)
   M.stats.turntable = (M.stats.turntable or 0) + 1
@@ -626,7 +626,7 @@ function M.machineTag(g, sx, sy, sc, rec, mm, b)
   elseif mm.status == "work" and mm.cur then text = ("%s %d%%"):format(O.matName(D.RECIPE[mm.cur].out[1]), floor(W.progress(mm) * 100)); col = COL.ok
   elseif mm.status == "fuel" then text = "NO FUEL"; col = COL.bad
   elseif mm.status == "nopower" then text = "NO WORKER"; col = COL.bad
-  elseif mc.grows then text = ("BERRIES %d"):format((mm.out or {}).berry or 0); col = COL.ok
+  elseif mc.grows then text = ("%s %d"):format(mc.grows == "berry" and "BERRIES" or O.matName(mc.grows), (mm.out or {})[mc.grows] or 0); col = COL.ok
   else text = (mm.status == "mats") and "NEEDS MATERIALS" or "IDLE"; col = COL.dim end
   local n = 0
   for _, k in pairs(mm.out or {}) do n = n + k end
@@ -903,7 +903,8 @@ function M.drawCards(f, L, sc)
   dev = okD and dev or "key"
   local legend = dev == "pad" and "LT RT tabs   LB RB categories   D-PAD / STICK pick   A do   B back   L3 search" -- cpopux1: the triggers page the tabs (was Y)
     or (dev == "touch" and "TAP a card, again (or its button) to do   DRAG to scroll   tap a tab / category")
-    or "ARROWS / WASD pick   Q E categories   TAB next tab (1-7 a tab)   / search   ENTER do   ESC back   WHEEL scroll"
+    or "ARROWS / WASD pick   Q E categories   TAB next tab (1-" .. #M.TABS .. " a tab)   / search   ENTER do   ESC back   WHEEL scroll" -- ocraft1: the tabs counted
+  if tab == "CRAFT" or tab == "SUPPLIES" then legend = legend .. (dev == "pad" and "   Y how many" or (dev ~= "touch" and "   R how many" or "")) end -- ocraft1: x1 / x5 / MAX
   if not phone then Sk.text(f, legend, x0 + 14 * sc, y0 + H0 - legendH - 4 * sc, { scale = sc * 0.72, color = Sk.COL.dim, w = W0 - 28 * sc, fit = true }) end
   G.pop()
   do local K = package.loaded["src.colosseum.plus.outpost.OutpostOsk"]; if K and K.active() then pcall(K.draw, f, L, sc) end end -- build5: the on-screen keyboard over the grid

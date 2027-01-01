@@ -213,6 +213,7 @@ function M.safeDist(room, tx, ty, tz, yaw, pitch, dist)
   local cp = math.cos(pitch)
   local dx, dy, dz = math.sin(yaw) * cp, math.sin(pitch), math.cos(yaw) * cp
   local steps = math.max(12, math.floor(dist / 6))
+  if room and type(room.ocean) == "table" and room.ocean.eyeOnly and not M.solid(room, tx + dx * dist, ty + dy * dist, tz + dz * dist) then return dist end -- cpmap6 (polish/RoomLook6: Skyfall's climb, whose rims are drawn low)
   for k = 0, steps do
     local t = 30 + (dist - 30) * k / steps
     local solid = M.solid(room, tx + dx * t, ty + dy * t, tz + dz * t)
@@ -252,7 +253,11 @@ function M.installGuard()
     if type(w) ~= "number" then w = want end
     local room = f and f.rec and f.rec.plusRoom
     if M.state and M.state.f == f and room and room.ocean and room.ocean._grid and c and type(w) == "number" then
-      local okS, safe = pcall(M.safeDist, room, c[1], c[2], c[3], f.camYaw or 0, f.camPitch or 0.6, w)
+      local C4 = require("src.colosseum.plus.ocean.OceanCam4") -- cpmap4: rock close behind Wes: the eye goes up, not in to his waist
+      local inScene = f.events and f.events.phase
+      local okS, safe
+      if C4.ON and not inScene then okS, safe = pcall(C4.guard, f, room, c, w, M.safeDist)
+      else okS, safe = pcall(M.safeDist, room, c[1], c[2], c[3], f.camYaw or 0, f.camPitch or 0.6, w) end
       if okS and safe < w - 0.5 then M.stats.camClips = (M.stats.camClips or 0) + 1; w = safe end
     end
     return w
@@ -273,7 +278,7 @@ function M.tick(session, f, dt)
   if M.OFF or not (session and f and f.player) then return end
   M.session = session
   local oc = M.def(f)
-  if not oc then M.state = nil; return end
+  if not oc then if M.state then local WL = package.loaded["src.colosseum.plus.ocean.WhirlLook1"]; if WL then WL.hush() end end; M.state = nil; return end -- ocean1: the roar stops with the room
   local s = M.state
   local coll = collOf(f)
   if not s or s.f ~= f or s.def ~= oc or s.coll ~= coll then s = M.enter(session, f, oc); s.coll = coll end
@@ -345,6 +350,7 @@ function M.tick(session, f, dt)
   s.wasCarried = s.carrying ~= nil
   -- kyogre9: whirlpools (ocean/OceanWhirl: drawn in, spun, thrown out at the core)
   if oc.whirls then pcall(require("src.colosseum.plus.ocean.OceanWhirl").tick, session, f, s, oc, dt, isBusy, say, sound, M.place) end
+  if oc.whirls then pcall(require("src.colosseum.plus.ocean.WhirlLook1").sound, f, oc, s.t) end -- ocean1: the roar
   -- BLACKWATER: only a WATER type or a LIGHT POKeMON in the lead holds it back
   local okP = Rules.pressureOk(ld.tier, ld.water)
   s.pressureOk = okP

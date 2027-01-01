@@ -76,7 +76,9 @@ end
 function P:condCtx(f)
   local me = self
   f = f or self:field()
-  return {
+  local kept = self._ctx602 -- droid602: one table a field (was a new table + five functions for every condition asked: 45 KB a frame in Phenac)
+  if kept and self._ctxF602 == f then return kept end
+  local ctx = {
     flag = function(k) return me.s.store:flag(k) end,
     story = function() return me:storyPoint(f) end,
     discFlag = function(id) local fl = f and f.flags; return fl and fl.test and fl:test(id) or false end,
@@ -88,6 +90,8 @@ function P:condCtx(f)
     badges = function() return require("src.colosseum.plus.hm.HmCore").badgeCount(me.s.store) end,
     dev = function() local okM, PM = pcall(require, "src.colosseum.plus.PlusMode"); return okM and PM.editorEnabled() or false end, -- polish6
   }
+  self._ctx602, self._ctxF602 = ctx, f -- droid602
+  return ctx
 end
 
 -- round 3: a condition in words (the editor's status list, the journal): nil when it holds
@@ -154,6 +158,7 @@ function P:roomSet(f)
   if not rec then return nil end
   if rec.plusRoom then
     local def = self:content().rooms[rec.name] or rec.plusRoom
+    if not def._unbury1 then local okU, eU = pcall(function() require("src.colosseum.plus.polish.Unbury1").room(def) end); if not okU then rawset(def, "_unbury1", true); self.unburyErr = tostring(eU) end end -- unbury1: loose pieces standing inside the rock go to its foot
     -- round 6: a road segment's people / zones / doors are in road units: their world copies
     if type(def.segment) == "table" then
       local RF = require("src.colosseum.plus.road.RoadFrame")
@@ -194,8 +199,10 @@ function P:modelFor(f, e)
 end
 
 function P:inject(f)
+  f._plusCut = true -- cptc1: this field belongs to a Heart of Orre session (polish/CutAway1)
   self:removeActors(f)
   local set = self:roomSet(f)
+  local prev1 = self.npcIndex or {}
   self.npcIndex = {}
   self.lastErrors = {}
   self.why = {}       -- round 3: entity id -> "shown" | why it is absent (editor / journal)
@@ -206,12 +213,15 @@ function P:inject(f)
   for _, list in ipairs({ "npcs", "props" }) do
     for _, e in ipairs(set[list] or {}) do
       local whyNot = self:condWhy(e.when, f)
+      if whyNot and e._leave1 and prev1[e.id] and self.s.runner:busy() then whyNot = nil end -- leave1: never in the middle of a scene
       if whyNot then self.why[e.id] = "absent: " .. whyNot end
       if not whyNot then
         local m, row, err = self:modelFor(f, e)
         if m and m.mesh then
           local a = Actor.new(m, row, e.x, e.y, e.z, e.f or 0)
+          do local sp = list == "npcs" and self.sightPost; if sp and sp.id == e.id and sp.room == (f.rec and f.rec.name) then a.x, a.y, a.z, a.facing = sp.x, sp.y or a.y, sp.z, sp.facing or a.facing end end -- sight2: after the battle he still stands by Wes
           local y = f.coll and f.coll:floorAt(a.x, a.z, a.y + FC.STEP, FC.STEP * 2)
+          if e.piece == "original.lily_pads" then y = nil end -- lily1: they swim (the floor under them is the pond's bed)
           if y and math.abs(y - a.y) < FC.STEP * 2 then a.y = y end
           a.plus = e
           a.plusKind = list
@@ -243,7 +253,7 @@ function P:condsChanged(f)
     for _, e in ipairs(set[list] or {}) do
       local shown = self.npcIndex and self.npcIndex[e.id] ~= nil
       local ok = self:cond(e.when, f)
-      if ok ~= shown and not (ok and self.why and self.why[e.id] and self.why[e.id]:find("model")) then return true end
+      if ok ~= shown and not (shown and e._leave1 and self.s.runner:busy()) and not (ok and self.why and self.why[e.id] and self.why[e.id]:find("model")) then return true end
     end
   end
   return false
@@ -323,6 +333,7 @@ function P:update(dt)
           if y then p.y = y end
           f.camTarget = { p.x, p.y + 9, p.z }
           if f.partner then f.partner.x, f.partner.y, f.partner.z = p.x, p.y, p.z + 8 end
+          if self.lastWarp and self.lastWarp.room == f.rec.name then self.lastWarp.at = at end -- play1: an original-geometry room spawns Wes again (hm/HmGround), which lost this spot
         end
         local cb = self.pendingWarp.cb
         self.pendingWarp = nil
@@ -365,6 +376,7 @@ function P:update(dt)
   pcall(require("src.colosseum.plus.polish.SceneClearA").tick, self, f) -- polishA: a disc scene in a disc town plays without the + overlay pieces (the Stand truck drove into gym 2; polish/SceneClearA)
   pcall(require("src.colosseum.plus.sewer.Sewer").tick, self, f, dt) -- sewer1: Phenac's water off while I2's Waterworks are broken (drained / refilled on screen), the Waterworks' falls (plus/sewer)
   pcall(require("src.colosseum.plus.ux.TouchText").tick, self, f) -- touchtext1: no text on walking into a thing (A only), no SURF ask on bumping water (ux/TouchText)
+  do local okRM, eRM = pcall(require("src.colosseum.plus.road.RoadMore1").tick, self.s, f, dt); if not okRM then self.roadMoreError = tostring(eRM) end end -- roadkit1: places found, trees chopped, timed runs (road/RoadMore1)
   pcall(require("src.colosseum.plus.road.RoadHm1").tick, self.s, f, dt) -- roadhm1: an unbroken road crack / drift keeps Wes out (road/RoadHm1)
   -- triggers and doors: entered this frame, field idle
   local set = self:roomSet(f)
@@ -502,7 +514,9 @@ end
 
 -- round 2: a + trainer NPC (trainer = "ns.id", sight = units) sees Wes in front of it
 P.SIGHT_CONE = 22
+function P:sightBusy(f) return self.sightWait ~= nil or (f.autoMove ~= nil and f.autoMove == self.sightLock) end -- sight2: one trainer at a time
 function P:updateSight(f, set)
+  if self:sightBusy(f) then return end
   local p = f.player
   do local RP = package.loaded["src.colosseum.plus.road.RoadPatch"]; local rs = RP and RP.state; if rs and rs.f == f and rs.mode == "ride" then return end end -- road2: a road trainer spots Wes on foot, never the moving bike
   for _, e in ipairs(set.npcs or {}) do
@@ -529,21 +543,11 @@ function P:updateSight(f, set)
             a.facing = bearing
             f.autoMove = nil
             self.sights = (self.sights or 0) + 1
-            -- round 7: the trainer walks up to Wes first (as the games' trainers do), Wes held still
-            local dd = math.sqrt(dx * dx + dz * dz)
-            if dd > 20 then
-              local tx, tz = p.x - dx / dd * 14, p.z - dz / dd * 14
-              self.sightLock = { 0, 0, 0, false }
-              f.autoMove = self.sightLock
-              self.walks = self.walks or {}
-              self.walks[a] = { x = tx, z = tz, done = function()
-                if f.autoMove == self.sightLock then f.autoMove = nil end
-                a.facing = math.deg(math.atan2(p.x - a.x, p.z - a.z))
-                self:startNpc(e, "sight")
-              end }
-            else
-              self:startNpc(e, "sight")
-            end
+            -- sight2 (user 2026-12-31): he NOTICES first: the "!" and its sound, a beat, Wes held still; then the walk
+            self.sightLock = { 0, 0, 0, false }
+            f.autoMove = self.sightLock
+            pcall(function() require("src.colosseum.plus.space.SpaceScene").alertOn(f, a) end)
+            self.sightWait = { t = P.NOTICE, a = a, e = e, f = f }
             return
           end
           if math.abs(diff) > P.SIGHT_CONE then self.sightSeen[e.id] = nil end
@@ -553,11 +557,75 @@ function P:updateSight(f, set)
   end
 end
 
+-- sight2: after the "!": round 7's walk up to Wes, then the talk
+P.NOTICE = 0.8      -- s between the "!" and the first step
+P.POST_WAIT = 0.7   -- s he stays after the talk before he walks back
+function P:sightGo(w)
+  local f, a, e = w.f, w.a, w.e
+  local p = f.player
+  local dx, dz = p.x - a.x, p.z - a.z
+  local dd = math.sqrt(dx * dx + dz * dz)
+  local function post() self.sightPost = { id = e.id, room = f.rec and f.rec.name, x = a.x, y = a.y, z = a.z, facing = a.facing, hx = e.x, hz = e.z, hf = e.f or 0, t = 0 } end
+            if dd > 20 then
+              local tx, tz = p.x - dx / dd * 14, p.z - dz / dd * 14
+              self.sightLock = { 0, 0, 0, false }
+              f.autoMove = self.sightLock
+              self.walks = self.walks or {}
+              self.walks[a] = { x = tx, z = tz, done = function()
+                if f.autoMove == self.sightLock then f.autoMove = nil end
+                a.facing = math.deg(math.atan2(p.x - a.x, p.z - a.z))
+                post()
+                self:startNpc(e, "sight")
+              end }
+            else
+              if f.autoMove == self.sightLock then f.autoMove = nil end
+              self:startNpc(e, "sight")
+            end
+end
+-- the notice's clock, and the walk back to his place once the talk (and the battle) is over
+-- the mark's clock: a + room has no disc script VM to run it (as in fishing/Fishing): stuck on its first frame the "!" is unseen.
+-- Advance the entry only when nobody else did since the last frame, then let Spot60 drop what has run its time.
+function P:sightMark(dt, f)
+  local cut = f.scripts and f.scripts.cut
+  if not (cut and cut.spot60) then return end
+  for _, s in ipairs(cut.spot60) do
+    if s.a and s.a.plus and s.a.plus.trainer then
+      if s._sightT == s.t then s.t = s.t + dt end
+      s._sightT = s.t
+    end
+  end
+  pcall(require("src.colosseum.field.Spot60").update, cut, 0)
+end
+function P:updateSight2(dt, f)
+  self:sightMark(dt, f)
+  local w = self.sightWait
+  if w then
+    if w.f ~= f or not (self.npcIndex and self.npcIndex[w.e.id] == w.a) then
+      if w.f and w.f.autoMove == self.sightLock then w.f.autoMove = nil end
+      self.sightWait = nil
+    else w.t = w.t - dt; if w.t <= 0 then self.sightWait = nil; self:sightGo(w) end end
+    return
+  end
+  local sp = self.sightPost
+  if not sp then return end
+  if sp.room ~= (f.rec and f.rec.name) then self.sightPost = nil; return end
+  local a = self.npcIndex and self.npcIndex[sp.id]
+  if not a then sp.t = 0; if self.why and tostring(self.why[sp.id]):find("absent") then self.sightPost = nil end; return end
+  if self.s.runner:busy() or f.battle or (f.events and (f.events.box or f.events.choiceBox or f.events.phase)) then sp.t = 0; return end
+  sp.t = sp.t + dt
+  if sp.t < P.POST_WAIT then return end
+  self.sightPost = nil
+  if (a.x - sp.hx) ^ 2 + (a.z - sp.hz) ^ 2 < 9 then a.x, a.z, a.facing = sp.hx, sp.hz, sp.hf; return end
+  self.walks = self.walks or {}
+  self.walks[a] = { x = sp.hx, z = sp.hz, done = function() a.facing = sp.hf end }
+end
+
 -- ---- talk ---------------------------------------------------------------------------
 -- A pressed: a + NPC in front of Wes starts its script (true = taken)
 function P:pressA()
   local f = self:field()
   if not f or not self:idle(f) then return false end
+  if self:sightBusy(f) then return true end
   -- round 7: a field obstacle in front of Wes (ROCK SMASH / STRENGTH / FLASH, hm/HmObstacles) first
   do local okH, took = pcall(require("src.colosseum.plus.hm.HmObstacles").pressA, self.s); if okH and took then return true end end
   do local okF, took = pcall(require("src.colosseum.plus.road.RoadFinds").pressA, self.s, f, self:roomSet(f)); if okF and took then return true end end -- road2: item boxes / hidden items
@@ -584,11 +652,28 @@ function P:speakerOf(e)
   return { name = name, npc = e.id, face = e.face }
 end
 
+-- handin1 (user 2027-01-01: "can't give Corra the notebook"): a quest's things are handed over through a walk-in box beside the person
+-- (script "<quest>.hand_in"), and talking to them never looked at it. A live one whose quest names this person -> its script
+function P:handInFor(e)
+  local f = self:field()
+  local set = f and self:roomSet(f)
+  local quests = self:content().quests or {}
+  for _, t in ipairs(set and set.triggers or {}) do
+    local ns = type(t.script) == "string" and t.script:match("^([^%.]+)%.hand_in$")
+    local q = ns and quests[ns]
+    if q and self:cond(t.when, f) then
+      for _, sp in pairs(q.speakers or {}) do if sp.npc == e.id then return t.script, t.id end end
+    end
+  end
+  return nil
+end
+
 -- talk to a + NPC: its script, or the generic trainer flow (trainer = "ns.id")
 function P:startNpc(e, why)
   local runner = self.s.runner
   local sp = self:speakerOf(e)
   pcall(function() require("src.colosseum.plus.ux.QuestGivers").noteTalk(self.s, e) end) -- cpqflow1: talking to a quest's person gives it (the journal lists it from now: ux/QuestGivers)
+  do local okH, hs, hid = pcall(self.handInFor, self, e); if okH and hs then return runner:start(hs, { interactive = true, npc = e.id, speaker = sp, arg = { trigger = hid } }) end end -- handin1
   if e.talk then return runner:start(e.talk, { interactive = true, npc = e.id, speaker = sp }) end
   local t = self:content().trainers[e.trainer]
   if not t then self.s:toast("no + trainer " .. tostring(e.trainer), 4); return nil end
@@ -627,8 +712,7 @@ function P:hostApi()
   function h.log(s) pcall(function() require("src.core.Logger").info("colosseum+ %s", s) end) end
   function h.lang() return "en" end
   function h.playerName()
-    local ok, E = pcall(require, "src.colosseum.field.FieldEvents")
-    return ok and E.PLAYER_NAME or "WES"
+    return require("src.colosseum.PlayerName").get() -- myname1
   end
   function h.text(pages, done, speaker)
     local f = F()
@@ -808,6 +892,7 @@ function P:warp(room, entry)
 end
 
 function P:updateWalks(dt, f)
+  self:updateSight2(dt, f)
   if not self.walks then return end
   for a, w in pairs(self.walks) do
     local dx, dz = w.x - a.x, w.z - a.z

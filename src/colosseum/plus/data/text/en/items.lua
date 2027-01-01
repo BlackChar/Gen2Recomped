@@ -37,5 +37,23 @@ return {
     gift_amulet_coin = { "My Zigzagoon dug this up in the yard after you ran Snagem off.", "Have a POKeMON hold it in battle - the prize money doubles." },
     gift_super_rod = { "Still out fishing? Then you should have the best.", "This SUPER ROD's caught every POKeMON in Saltwind's waters. Every one." },
     gift_lucky_egg = { "Everything grows out here - even this egg-shaped charm. It never hatches.", "A POKeMON holding it gets more EXP. Points. Take it." },
+    -- ocraft1: the KEY ITEMS made at a WORKBENCH (outpost/OutpostGoods1)
+    gather_satchel_name = "FORAGE SATCHEL",
+    gather_satchel_desc = "One more material each time you gather.", -- (the bag's text box holds three short lines)
+    field_bench_name = "FIELD WORKBENCH",
+    field_bench_desc = "Craft and repair on any road.",
+    lure_charm_name = "LURE CHARM",
+    lure_charm_desc = "Calls wild POKeMON. Use it: on or off.",
+    tuned_coil_name = "TUNED COIL",
+    tuned_coil_desc = "Doubles the DOWSING MCHN's reach.",
+    -- glide1: the gliders (plus/glide/GlideData1)
+    glider_canvas_name = "CANVAS GLIDER",
+    glider_canvas_desc = "Glide down from high places. Use it to carry it.",
+    glider_reed_name = "REED WING",
+    glider_reed_desc = "Glides farther than canvas. Use it to carry it.",
+    glider_storm_name = "STORM KITE",
+    glider_storm_desc = "Fast, and goes a long way. Use it to carry it.",
+    glider_sky_name = "SKY SAIL",
+    glider_sky_desc = "Hardly comes down at all. Use it to carry it.",
   },
 }

@@ -132,6 +132,7 @@ end
 
 -- EXP into the current level / to the next (SummaryImport's Gen 3 table)
 function M.expProgress(m)
+  m = require("src.colosseum.battle.ExpBar1").view(m) -- expbar1
   local I = require("src.colosseum.SummaryImport")
   local g = m.growth or 0
   local lo, hi = I.expFor(g, m.level), I.expFor(g, m.level + 1)
@@ -239,6 +240,7 @@ end
 function M.hpBox(self, W, ui, id, m, foe)
   local w = W:window(id)
   if not w then return end
+  m = require("src.colosseum.battle.ExpBar1").view(m) -- expbar1
   local g = love.graphics
   local fx = M.atlasFix(W, ui, id)
   local shadow = m.hyper and 2 or (m.shadowId and 1 or 0)
@@ -597,6 +599,8 @@ function M.expEvents(self, foe)
   end
   -- (no record) standing when this faint plays (the rules ran the whole turn: m.disp is the HP shown so far)
   if #mine == 0 then for _, m in ipairs(self.b.sides[1].active) do if (m.disp or m.hp) > 0 then mine[#mine + 1] = m end end end
+  if not self.xd then local R2 = require("src.colosseum.battle.ExpRule2"); if not R2.OFF then return R2.events(self, foe, mine) end end -- exprule2: the disc's whole rule (0x802232F4)
+  do local T1 = require("src.colosseum.battle.ExpTeam1"); if T1.on(self) then return T1.events(self, mine, M.expGain(foe.baseExp or 60, foe.level, 1, true)) end end -- expteam1: OPTIONS EXP SHARE = WHOLE TEAM
   local out = {}
   for _, m in ipairs(mine) do
     out[#out + 1] = { t = "exp19", mon = m, amount = M.expGain(foe.baseExp or 60, foe.level, #mine, true) }
@@ -783,12 +787,26 @@ function M.install(BA)
     end
     if e.t == "faint" and e.mon.side == 2 and not e.caught and M.expAllowed90(self) then -- r90: the kind row's EXP flag
       front(self, M.expEvents(self, e.mon))
+    elseif e.t == "exp19" and e.team then -- expteam1: the bench's EXP, one line for all of them
+      local T1 = require("src.colosseum.battle.ExpTeam1")
+      local ups = T1.take(self, e, M.applyExp)
+      e.t, e.mon, e.text90 = "msg", nil, T1.LINE
+      self.msg = { text = T1.LINE, t = 0 }
+      front(self, ups)
     elseif e.t == "exp19" then
       e.t = "msg"
-      e.id, e.vars = M.TEXT.GAINED, { [0x0D] = e.mon, [0x2F] = tostring(e.amount) }
+      e.id, e.vars = M.TEXT.GAINED, { [0x0D] = e.mon, [0x0E] = e.boost and { msg = require("src.colosseum.battle.ExpRule2").BOOSTED } or nil, [0x2F] = tostring(e.amount) } -- exprule2: "a boosted"
       self.msg = { text = self:line(e.id, e.vars), t = 0 }
-      front(self, M.applyExp(self, e.mon, e.amount))
+      local X1, m, lv0 = require("src.colosseum.battle.ExpBar1"), e.mon, e.mon.level -- expbar1: the bar fills after the line, up to each level's top
+      local exp0 = m.exp or require("src.colosseum.SummaryImport").expFor(m.growth or 0, lv0)
+      local ups = M.applyExp(self, m, e.amount)
+      if X1.shows(self, m) then m.exp1 = { lv = lv0, exp = exp0 }; ups = X1.weave(m, lv0, exp0, m.exp, ups) end
+      if #ups == 0 or ups[1].t ~= "exp1bar" then m.exp1 = nil end
+      front(self, ups)
+    elseif e.t == "exp1bar" then require("src.colosseum.battle.ExpBar1").start(self, e)
+    elseif e.t == "exp1end" then e.mon.exp1, e.done = nil, true
     elseif e.t == "lvl19" then
+      if e.mon.exp1 then e.mon.exp1.lv, e.mon.exp1.exp = e.level, require("src.colosseum.SummaryImport").expFor(e.mon.growth or 0, e.level) end -- expbar1
       local list = M.levelUp(self, e.mon, e.level)
       e.mon.disp = e.mon.hp
       local first = table.remove(list, 1)
@@ -825,6 +843,7 @@ function M.install(BA)
 
   function BA:eventDone(e, dt)
     if self.phase == "ko19" then return false end
+    if e.t == "exp1bar" then return require("src.colosseum.battle.ExpBar1").step(self, e) end -- expbar1
     local done = oDone(self, e, dt)
     if done and e.t == "hp" and e.mon then e.mon.disp = e.to end
     return done

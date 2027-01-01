@@ -47,6 +47,7 @@ local function loadCast(pf, species)
   a.k = 17 / math.max(1, mh) -- the player scales by spec.h / 17 (CpiShots2: H.npc)
   a.baseY = rec.bmin and rec.bmin[2] or 0
   a.info, a.nClips = info, nClips -- cpwreck3: the motion table (CpcBeat.register: clips by role)
+  require("src.colosseum.plus.intro.CpcAct").warm(a) -- cpcanim2: its rig, here in the load queue
   return a
 end
 M.loadCast = loadCast
@@ -142,7 +143,7 @@ function M.new(pf, opts)
       self.agateWarm7 = (not okA) or dA
     end
     pcall(function() require("src.colosseum.plus.intro.CpcSound").tick(dt) end) -- cpworld5: the waterfall loop fades when the falls leave the picture
-    return oUpd(self, dt)
+    return require("src.colosseum.plus.intro.CpcStillsAhead").update(self, dt, oUpd) -- cpcanim4: + the delivery record's pictures, a slice a frame
   end
   M.stats.plays = M.stats.plays + 1
   return pl

@@ -69,12 +69,17 @@ local function modelOf(f, ref, scale)
   M.models = M.models or {}
   local k = ref .. "@" .. tostring(scale or 1)
   local m = M.models[k]
+  M.failedAt = M.failedAt or {} -- canvasleak1: a model that could not be made once (no memory just then) stayed a plain card for the whole session
+  if m == false and love.timer.getTime() - (M.failedAt[k] or 0) > 15 then m = nil end
   if m == nil then
+    local okW, w = pcall(function() return require("src.colosseum.plus.assets.PieceStore3").want(f, ref, scale or 1) end) -- obuild3: a disc piece still being cut by the worker: the plain card until it is there (no long frame)
+    if okW and w == "pending" then M.stats.pending = (M.stats.pending or 0) + 1; return nil end
     local okS, s = pcall(function() return require("src.colosseum.plus.PlusBoot").active end)
     local content = okS and s and s.watcher and s.watcher.content
     local ok, mm = pcall(require("src.colosseum.plus.assets.Pieces").fieldModel, f, ref, scale or 1, content)
     m = (ok and mm and mm.mesh) and mm or false
     M.models[k] = m
+    if not m then M.failedAt[k] = love.timer.getTime(); M.lastModelError = tostring(mm) end
   end
   return m or nil
 end
@@ -116,14 +121,17 @@ local function render(f, c, m, scale, ang, dark)
   local w, h = c:getWidth(), c:getHeight()
   local proj = MM.perspective(math.rad(36), w / h, 0.5, dist * 2 + r * 4 + 50)
   local lights = dark and { amb = { 0.02, 0.02, 0.03 }, inf = {} } or { amb = { 0.55, 0.55, 0.55 }, inf = { { 0.4, 0.7, 0.5, 0.78, 0.74, 0.66 } } }
-  g.push("all")
-  g.origin(); g.setScissor()
-  g.setCanvas({ c, depth = true })
-  g.clear(0, 0, 0, 0, true, 1)
-  if dark then g.setColor(0.08, 0.08, 0.1, 1) else g.setColor(1, 1, 1, 1) end
-  pcall(m.mesh.draw, m.mesh, MM.mul4(proj, view), { flipY = -1, texMatrix = true, view = view, lights = lights })
-  g.setCanvas()
-  g.pop()
+  local ok, err = require("src.core.GfxStack").run(function() -- canvasleak1
+    g.origin(); g.setScissor()
+    g.setCanvas({ c, depth = true })
+    g.clear(0, 0, 0, 0, true, 1)
+    if dark then g.setColor(0.08, 0.08, 0.1, 1) else g.setColor(1, 1, 1, 1) end
+    m.mesh:draw(MM.mul4(proj, view), { flipY = -1, texMatrix = true, view = view, lights = lights })
+  end)
+  if not ok then
+    M.stats.drawFailed = (M.stats.drawFailed or 0) + 1; M.lastDrawError = tostring(err)
+    if M.stats.drawFailed <= 3 then pcall(function() require("src.core.Logger").warn("outpost card: %s", M.lastDrawError) end) end
+  end
 end
 -- the thumbnail canvas of a model (cached; spin = re-render now at the turning angle)
 function M.thumb(f, ref, scale, size, spin, dark)
@@ -241,7 +249,7 @@ function M.recipeRows(f, it, x, y, w, yMax, sc)
     y = y + lh
   end
   if y + lh <= yMax then
-    local msg = #missing == 0 and "YOU HAVE EVERYTHING" or ("SHORT: " .. table.concat(missing, ", "))
+    local msg = #missing == 0 and "YOU HAVE EVERYTHING" or ("MISSING: " .. table.concat(missing, ", ")) -- ocraft1: was SHORT:
     for _, wl in ipairs(Sk.wrap(f, msg, w, s)) do
       if y + lh > yMax then break end
       Sk.text(f, wl, x, y, { scale = s, color = #missing == 0 and Sk.COL.green or Sk.COL.red }); y = y + lh
@@ -360,6 +368,7 @@ function M.draw(g, f, r, sc, now)
       elseif it.iconKind then M.drawIcon(f, it.iconKind, x + w / 2, y + 2 + ts / 2, ts * 0.36, sc, it) -- build10
       elseif it.icon then Sk.text(f, it.icon, x, y + ts / 2 - 10 * sc, { scale = sc * 1.6, align = "center", w = w, color = Sk.COL.gold }) end
       G.setColor(1, 1, 1, 1)
+      if it.star then G.setColor(1, 0.86, 0.35, 1); require("src.colosseum.plus.outpost.OutpostPad2").star(G, x + 13 * sc, y + 13 * sc, 8 * sc); G.setColor(1, 1, 1, 1) end -- opad2: a favourite
       if it.locked then
         G.setColor(0, 0, 0, 0.45); G.rectangle("fill", x + 4, y + 4, w - 8, ts - 4, 4, 4); G.setColor(1, 1, 1, 1)
         Sk.text(f, "LV " .. it.locked, x, y + ts / 2 - 8 * sc, { scale = sc * 1.1, align = "center", w = w, color = Sk.COL.gold })

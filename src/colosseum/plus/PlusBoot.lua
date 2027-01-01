@@ -31,6 +31,7 @@ S.__index = S
 M.Session = S
 
 function S:toast(text, secs)
+  text = require("src.colosseum.PlayerName").fix(text) -- myname1
   self.toastText, self.toastT = tostring(text), secs or 3
   pcall(function() require("src.core.Logger").info("colosseum+ %s", tostring(text)) end)
 end
@@ -75,6 +76,7 @@ function M.newSession(host, req, opts)
   pcall(function() require("src.colosseum.plus.hm.HmItems").install() end)
   pcall(function() require("src.colosseum.plus.items.PlusItems").install(self) end) -- items: + rows (LINK CORD, rods), REPELs / flutes / ESCAPE ROPE, fishing, + evolutions, placement (plus/items)
   pcall(function() require("src.colosseum.plus.bag.BagUpgrade").install(self) end) -- cpbag1: pocket sizes in a + run (the disc's, full = to the PC) + the BAG UPGRADES crafted at a WORKBENCH (plus/bag)
+  pcall(function() require("src.colosseum.plus.outpost.OutpostGoods1").install(self) end) -- ocraft1: the SUPPLIES tab - bag items, TMs and our KEY ITEMS made at a WORKBENCH (after BagUpgrade: it asks its pocket sizes; outpost/OutpostGoods1)
   pcall(function() require("src.colosseum.plus.weather.Weather").install(self) end) -- weather: wind-blown sand, dust bunnies, area sandstorms (plus/weather)
   pcall(function() require("src.colosseum.plus.desert.DesertStorm").install(self) end) -- desert: the deep desert's storm wall, the DUST GOGGLES (plus/desert)
   pcall(function() require("src.colosseum.plus.ice.IceRegion").install(self) end) -- ice: THE NORTHREACH - the road north from Agate, snow, ice, blizzards, aurora (plus/ice)
@@ -86,6 +88,7 @@ function M.newSession(host, req, opts)
   pcall(function() require("src.colosseum.plus.modelsplus.MpInstall3").install() end) -- modelsplus3: the rebuilt puzzle kinds + BuildKit fences / LegendLife birds + flags (plus/modelsplus)
   pcall(function() require("src.colosseum.plus.modelsplus.MpInstall4").install() end) -- modelsplus4: the rebuilt blob / bridge / ramp puzzle kinds, climb face, lift, belt, vent (plus/modelsplus)
   pcall(function() require("src.colosseum.plus.fx.FlameFx").install() end) -- flamefx1: flames from MOLTRES's head generators (plus/fx/FlameFx)
+  pcall(function() require("src.colosseum.plus.fx.FieldFx").install() end) -- cpfxp1: our field effects' painter (smash, push, flash, smoke, puzzles, landing dust, splashes)
   pcall(function() require("src.colosseum.plus.summon.SummonField").install(self) end) -- summon1: THE SUMMONING SIGNAL - tomes, the signal (an outpost buildable), summon battles, special eggs (plus/summon)
   pcall(function() require("src.colosseum.plus.enemycamp.EnemyCamp").install(self) end) -- camp1: the enemy camps' trainer levels follow the party (plus/enemycamp)
   if req.newGame then
@@ -119,9 +122,11 @@ function S:update(dt)
       if not okS then self.startDone = true; self:toast("COLOSSEUM+ start: " .. tostring(errS), 8) end
     end
   end
+  pcall(function() require("src.colosseum.plus.assets.GlbStore4").tick(self, f) end) -- hitch1: our own models converted in the background, once (assets/GlbStore4)
   self.runner:update(dt)
   do local PR = package.loaded["src.colosseum.plus.prologue.Prologue"]; if PR then pcall(PR.tick, self, f, dt) end end -- plus17: the prologue's first scene, card and hand-off to the opening
   self.field:update(dt)
+  if self._afterScript and self.runner and not self.runner:busy() and f and not f.battle then local s = self._afterScript; self._afterScript = nil; pcall(self.runner.start, self.runner, s, { interactive = true }) end -- pitegg1
   pcall(function() require("src.colosseum.plus.ux.InputWatch1").tick(self, f, dt) end) -- cpflow1: input locked with nothing running -> logged (+ a dev-view toast), plus/ux/InputWatch1
   pcall(function() require("src.colosseum.plus.ux.QuestMarkers").tick(self, f, dt) end) -- plusux1: side-quest markers (plus/ux/QuestMarkers)
   do local okQB, eQB = pcall(function() require("src.colosseum.plus.ux.QuestBeacon").tick(self, f, dt) end); if not okQB then self.beaconError = tostring(eQB) end end -- qmark1: the tracked quest's waypoint (plus/ux/QuestBeacon)
@@ -137,6 +142,7 @@ function S:update(dt)
   pcall(function() require("src.colosseum.plus.desert.SandDrift1").tick(self, f, dt) end) -- sanddig1: diggable sand drifts (mounds, colliders, the dig) (plus/desert/SandDrift1)
   do local okO, eO = pcall(function() require("src.colosseum.plus.outpost.Outpost").tick(self, f, dt) end); if not okO then self.outpostError = tostring(eO) end end -- build1: ORRE OUTPOSTS - gathering, bases, machines, POKeMON work, power (plus/outpost)
   do local okJ, eJ = pcall(function() require("src.colosseum.plus.jump.WesJump").tick(self, f, dt) end); if not okJ then self.jumpError = tostring(eJ) end end -- jump1: WES's JUMP (TRAIL BOOTS), the road jump blocks, the companions' hops (plus/jump)
+  do local okRS, eRS = pcall(function() require("src.colosseum.plus.shoes.RunShoes").tick(self, f, dt) end); if not okRS then self.shoesError = tostring(eRS) end end -- shoes1: the RUNNING SHOES (hold B) and how Wes gets them
   do local okEC, eEC = pcall(function() require("src.colosseum.plus.enemycamp.EnemyCamp").tick(self, f, dt) end); if not okEC then self.campError = tostring(eEC) end end -- camp1: the enemy camps on the roads - structures, cage, captive, the lookout's alarm, reveal, FLY once cleared (plus/enemycamp)
   do local okHF, eHF = pcall(function() require("src.colosseum.plus.finds.FindSparkle").tick(self, f, dt) end); if not okHF then self.findFxError = tostring(eHF) end end -- hidfx1: every hidden find shows the disc's ground sparkle (kirari); one A rule for them (plus/finds/FindSparkle)
   -- round 9: the + moves' rows in this field's battle data (ROCK CLIMB / DEFOG, 16.6; + runs only)
@@ -212,6 +218,7 @@ end
 
 function S:quit()
   pcall(function() self.saveRules:quit() end)
+  do local G4 = package.loaded["src.colosseum.plus.assets.GlbStore4"]; if G4 then pcall(G4.stop) end end -- hitch1: the converting worker ends with the session
   Save.deactivate()
   if M.active == self then M.active = nil end
   pcall(function() require("src.colosseum.QuitMem1").release(self.host, self) end) -- cpqmem1: the + modules' M.session / install-time refs to this session let go

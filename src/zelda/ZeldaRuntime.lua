@@ -159,6 +159,7 @@ function R.boot(version, extra)
 
   local ok, err = xpcall(function() self:_start() end, debug.traceback)
   if not ok then self:_fail("could not start", err) end
+  pcall(function() require("src.achievements.ZeldaHost").install(self) end) -- ach4: achievements
   return self
 end
 
@@ -375,6 +376,8 @@ end
 
 function Host:update(dt)
   if self.quitting then return end
+  if not self._panelOff then self._panelOff = select(2, pcall(require, "src.ui.LauncherSecondScreen")); if type(self._panelOff) == "table" then pcall(self._panelOff.dark, true) end -- coordfix panelbg: a second display (AYN Thor) goes dark, as in Colosseum
+  elseif type(self._panelOff) == "table" then pcall(self._panelOff.dark) end
   if self.touch then pcall(self.touch.pollTouches, self.touch) end
   if self.noticeT > 0 then self.noticeT = self.noticeT - dt end
   -- the session runs even while paused, so a room does not time us out
@@ -561,6 +564,12 @@ function Host:_menuRows()
       rows[#rows + 1] = { id = "game:" .. tostring(r.id), label = tostring(r.label), value = r.value and tostring(r.value) or nil, gameId = r.id }
     end
   end
+  pcall(function() require("src.achievements.ZeldaHost").rows(rows) end) -- ach4: ACHIEVEMENTS + ACHIEVEMENT LIST
+  do -- optreset1
+    self._optReset = self._optReset or {}
+    local s = require("src.core.OptionReset").state(self._optReset)
+    rows[#rows + 1] = { id = "resetDefaults", label = "RESET TO DEFAULTS", value = s == "ask" and "SURE? A" or s == "done" and "DONE" or nil }
+  end
   rows[#rows + 1] = { id = "quit", label = "QUIT TO LAUNCHER" }
   return rows
 end
@@ -598,6 +607,8 @@ function Host:_menuStep(row, dir)
     self:_call("menuOption", row.gameId, dir or 1)
   elseif row.id == "cast" then
     pcall(function() require("src.ui.CastDisplay").step(dir or 1) end)
+  elseif row.id == "ach" or row.id == "achList" then -- ach4
+    pcall(function() require("src.achievements.ZeldaHost").step(row) end)
   end
 end
 
@@ -605,6 +616,14 @@ function Host:_menuActivate(row)
   if row.id == "resume" then self:closeMenu()
   elseif row.id == "save" then self:closeMenu(); self:requestSave()
   elseif row.id == "link" then self:openLink()
+  elseif row.id == "resetDefaults" then -- optreset1: asked twice
+    local OR = require("src.core.OptionReset")
+    if OR.confirm(self._optReset) then
+      OR.zelda(self, saveOptions)
+      self.gameOpts.options.musicVol = self:volume("music")
+      self.gameOpts.options.sfxVol = self:volume("sfx")
+      self:_call("optionsChanged", self.gameOpts.options)
+    end
   elseif row.id == "leave" then self:detachSession("You left the room."); self:closeMenu()
   elseif row.id == "quit" then self.menu = nil; self:quit()
   else self:_menuStep(row, 1) end

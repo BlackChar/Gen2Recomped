@@ -32,7 +32,28 @@
 
 local S3 = {}
 
-S3.SURFACE_W, S3.SURFACE_H = 640, 480
+S3.SURFACE_W, S3.SURFACE_H = 640, 480 -- the GameCube's own window space (GameUi)
+
+-- THE PICTURE'S SIZE: the window's, in its own pixels, so it is as wide as the
+-- screen and as sharp; its short side is at most MAX_LINES (a phone: PHONE_LINES,
+-- a 3D scene at a phone's full 1440 lines is four times the work).  -- battleui1
+S3.MAX_LINES, S3.PHONE_LINES = 1080, 720
+function S3.pictureSize(pw, ph, phone)
+  pw, ph = math.max(64, tonumber(pw) or 640), math.max(64, tonumber(ph) or 480)
+  local k = math.max(1, math.min(pw, ph) / (phone and S3.PHONE_LINES or S3.MAX_LINES))
+  return math.floor(pw / k + 0.5), math.floor(ph / k + 0.5)
+end
+
+-- A WINDOW NARROWER THAN 4:3 (an upright phone) keeps the 4:3 picture's width:
+-- the shots are composed for it, so what grows is what is seen above and below.
+-- `vp` was made for 4:3; its y row is taken down by the difference.
+function S3.tallView(vp, aspect)
+  local out = {}
+  for i = 1, 16 do out[i] = vp[i] end
+  local r = aspect / (4 / 3)
+  for i = 5, 8 do out[i] = out[i] * r end
+  return out
+end
 S3.DEX_MAX = 386
 
 local function log(fmt, ...)
@@ -310,6 +331,7 @@ function S3.presenter(battle)
     local wantArena = battle.kind == "trainer" or battle.kind == "link"
     local isXd = ctx.donor == "xd" -- battlestyle3: XD's own stage rows (a Poke Spot for a wild battle)
     p.xd = isXd or nil
+    p.noEmptyLine = isXd or nil -- battleui1: no empty line bubble between the host's lines
     local archive = (isXd and not wantArena) and firstFieldArchive(d, f, function(a) return a:find("^esaba") ~= nil end) or nil
     archive = archive or wantArena and firstFieldArchive(d, f, function(a) return a:find("colo", 1, true) ~= nil end)
       or firstFieldArchive(d, f, function(a) return a:find("colo", 1, true) == nil end)
@@ -409,6 +431,15 @@ function S3.presenter(battle)
     log("battle on %s (%s)", tostring(archive), tostring(battle.kind))
     return p
   end)
+  if ok and p.camera and not p.tall then -- battleui1: an upright window
+    p.tall = true
+    local cam = p.camera
+    p.camera = function(self, vw, vh, ...)
+      if vw / vh >= 4 / 3 - 0.01 then return cam(self, vw, vh, ...) end
+      local vp, view = cam(self, math.floor(vh * 4 / 3 + 0.5), vh, ...)
+      return vp and S3.tallView(vp, vw / vh), view
+    end
+  end
   if not ok then log("presenter failed: %s", tostring(p)) end
   st.p3 = ok and p or false
   return st.p3 or nil
@@ -449,6 +480,60 @@ function S3.clearStandardShot(p)
   return shots[1]
 end
 
+-- hold3d1: is the move still being shown? h = { n = frames without anything new }: never longer than HOLD_MAX on one thing
+S3.HOLD_MAX = 600
+function S3.holds(st, h)
+  local p = st.p3
+  if not p then return false end
+  local waiting = st.ev3 and #st.ev3 or 0
+  local drains = p.fxDrains and #p.fxDrains or 0
+  if waiting == 0 and drains == 0 and p.cur == nil and #(p.queue or {}) == 0 then return false end
+  local key = #(p.queue or {}) + 100 * waiting
+  if h.cur ~= p.cur or h.key ~= key then h.cur, h.key, h.n = p.cur, key, 0 end
+  h.n = h.n + 1
+  local falls = waiting == 0 and drains == 0
+  local function fall(e) return not (e.t == "msg" or e.t == "hp" or e.t == "motion" and e.motion ~= "faint") end -- (falls, and who steps up after them)
+  if p.cur and not fall(p.cur) then falls = false end
+  for _, e in ipairs(p.queue or {}) do if not fall(e) then falls = false end end
+  return h.n <= S3.HOLD_MAX, falls
+end
+
+-- a hit of such a move starts: its bar goes down with it
+function S3.hitDrain(p)
+  local e = p.cur
+  if not (p.spread3 and e and e.t == "motion" and e.motion == "damage" and e.mon and not e.drain3) then return end
+  e.drain3 = true
+  local m = e.mon
+  local to = p.real3 and p.real3[m]
+  if to and to < (m.hp or 0) then
+    m.drain3 = { from = m.hp, to = to, t0 = p.t, secs = require("src.colosseum.battle.fx.KoOrder1").drainSeconds(m.hp, to, m.max) }
+  end
+end
+
+S3.SPREAD_S = 10 -- spread3d1: seconds a move's later targets are waited for
+
+-- expbar1: the host's EXP as the box shows it: fills in the original's time (battle/ExpBar1), a level's top first, then the next level
+function S3.expShown(p, m, level, frac)
+  local X = require("src.colosseum.battle.ExpBar1")
+  local v = m.exp3
+  if not v or level < v.lv or (level == v.lv and frac < v.f - 1e-6) or level > v.lv + 5 then v = { lv = level, f = frac }; m.exp3 = v; return v.lv, v.f end
+  if v.to == nil and (level > v.lv or frac > v.f + 1e-6) then
+    v.from, v.to, v.t0 = v.f, level > v.lv and 1 or frac, p.t
+    v.secs = X.seconds(v.from, v.to, 1)
+    X.stats.bars = X.stats.bars + 1
+    if not p.xd then pcall(function() require("src.colosseum.ColosseumAudio").play(X.SOUND, p.f and p.f.cache) end) end -- (Colosseum's sound number)
+  end
+  if v.to then
+    local k = math.min(1, math.max(0, (p.t - v.t0) / v.secs))
+    v.f = v.from + (v.to - v.from) * k
+    if k >= 1 then
+      v.to = nil
+      if level > v.lv then v.lv, v.f = v.lv + 1, 0 end
+    end
+  end
+  return v.lv, v.f
+end
+
 function S3.hostMoveName(battle, id)
   local st = battle.battleStyle
   local data = st and st.hostData or battle.data
@@ -468,6 +553,12 @@ local function monFor(p, b, isPlayer, st)
   m.name = b.name or (hdef and hdef.name) or "?"
   m.level = mon.level
   m.hp = math.max(0, math.floor(tonumber(b.shownHP) or tonumber(mon.hp) or 0))
+  -- hold3d1: a move on several targets: each bar drops at its own hit (the host drains them later, all at once)
+  local d3 = m.drain3
+  if d3 then
+    local v = math.max(d3.to, math.floor(d3.from + (d3.to - d3.from) * math.min(1, (p.t - d3.t0) / d3.secs) + 0.5))
+    if m.hp <= d3.to or p.t - d3.t0 > 30 then m.drain3 = nil else m.hp = math.min(m.hp, v) end
+  end
   m.shown = m.hp
   m.max = math.max(1, tonumber(mon.stats and mon.stats.hp) or tonumber(mon.maxHp) or 1)
   -- the host's status ("PAR", "SLP" ...) in the HP box's own sprite codes
@@ -488,7 +579,10 @@ local function monFor(p, b, isPlayer, st)
       local nxt = Growth.expForLevel(hdef.growthRate, mon.level + 1, st.hostData.growth_rates)
       local frac = nxt > base and math.max(0, math.min(1, ((mon.exp or 0) - base) / (nxt - base))) or 0
       local I = require("src.colosseum.SummaryImport")
-      local lo, hi = I.expFor(0, mon.level), I.expFor(0, mon.level + 1)
+      local lvS = mon.level
+      lvS, frac = S3.expShown(p, m, mon.level, frac) -- expbar1
+      m.level = lvS
+      local lo, hi = I.expFor(0, lvS), I.expFor(0, lvS + 1)
       m.growth, m.exp = 0, lo + frac * (hi - lo)
     end)
   end
@@ -505,7 +599,7 @@ local function actorFor(p, m, slot)
   local archive = Sum.archiveFor(p.d.pkx, m.species, 0)
   local k = m.side
   local x = (slot == 1 and -1 or 1) * BA.MON_X * (k == 1 and 1 or -1)
-  if slot == 1 then x = 0 end
+  if slot == 0 then x = 0 end
   local z = k == 1 and BA.MON_Z or -BA.MON_Z
   a = p:actorFor(archive, x, z, k == 1 and 180 or 0) or false
   if a then a.sp = m.species; a.mon = m end
@@ -520,8 +614,32 @@ function S3.draw(battle)
   local st = battle.battleStyle
   local p = S3.presenter(battle)
   local g = love.graphics
+  local Renderer = require("src.render.Renderer")
+  local phone = love.system and (love.system.getOS() == "Android" or love.system.getOS() == "iOS")
+  local pw, ph = Renderer:pixelSize()
+  local W, H = S3.pictureSize(pw, ph, phone)
+  if not st.back or st.back:getWidth() ~= W or st.back:getHeight() ~= H then
+    if st.back then st.back:release() end
+    st.back = g.newCanvas(W, H, { dpiscale = 1 })
+    st.back:setFilter("linear", "linear")
+  end
+  g.push("all")
+  g.origin()
+  g.setScissor()
+  g.setShader()
+  g.setCanvas({ st.back, stencil = true }) -- (XD's face pictures are cut round with a stencil)
   g.clear(0, 0, 0, 1)
-  if not p then return end
+  local ok, err = true, nil
+  if p then ok, err = pcall(S3.paint, battle, p, W, H) end
+  g.pop()
+  Renderer.sceneBack = st.back
+  if not ok then error(err, 0) end
+end
+
+function S3.covered(battle) return require("src.battle.BattleStyle").covered(battle) end
+
+function S3.paint(battle, p, W, H)
+  local st = battle.battleStyle
   local now = love.timer.getTime()
   local dt = math.min(0.1, now - (p.lastT or now))
   p.lastT = now
@@ -544,30 +662,36 @@ function S3.draw(battle)
   local busy = p.cur ~= nil or #p.queue > 0
   local catching = p.cur and p.cur.t == "snagseq"
   local later = {}
+  local appeared = {}
   for k = 1, 2 do
     local active = {}
     for i, b in ipairs(sides[k]) do
       local m = monFor(p, b, k == 1, st)
-      local a = m.species and actorFor(p, m, #sides[k] == 1 and 1 or i)
+      local a = m.species and actorFor(p, m, #sides[k] == 1 and 0 or i)
       if a then
+        -- (a switch stands the new one on its double-battle mark; alone, the side's middle)
+        if #sides[k] == 1 and math.abs(a.x or 0) == require("src.colosseum.battle.BattleApp").MON_X then a.x = 0 end
         local hostHidden = false
         if k == 2 and (battle.enemyHidden or battle.showEnemyTrainer or battle.enemySendingOut) then hostHidden = true end
         if k == 1 and (battle.sendingOut or battle.playerHidden) then hostHidden = true end
         if (battle.introSlide or 0) > 0 and battle.kind == "trainer" then hostHidden = true end
         if k == 2 and battle.result == "caught" then hostHidden = true end
         p.onField = p.onField or setmetatable({}, { __mode = "k" })
-        local was = p.onField[k]
+        -- (one place per battler: in a double battle one place per SIDE saw the
+        -- two partners replace each other every frame, and neither was shown)
+        local place = k * 10 + i
+        local was = p.onField[place]
         if not hostHidden and was ~= m then
           -- a send-out (or a switch: the one before is recalled into its ball)
           if was and p.actors[was] and (was.hp or 0) > 0 then
-            p:push({ t = "switch", out = was, mon = m, side = k, slot = 1 })
+            p:push({ t = "switch", out = was, mon = m, side = k, slot = i })
           else
             a.hidden = true
-            p:push({ t = "appear", side = k })
+            if not appeared[k] then appeared[k] = true; p:push({ t = "appear", side = k }) end
           end
-          p.onField[k] = m
+          p.onField[place] = m
         end
-        if not hostHidden and not catching and not busy and a.hidden and p.onField[k] == m and (m.hp or 0) > 0 then
+        if not hostHidden and not catching and not busy and a.hidden and p.onField[place] == m and (m.hp or 0) > 0 then
           a.hidden = false
         end
         if hostHidden and not catching and not busy then a.hidden = true end
@@ -579,6 +703,7 @@ function S3.draw(battle)
         local last = p.lastHp[b]
         if last and real < last and last > 0 then
           later[#later + 1] = { t = "motion", mon = m, motion = "damage" }
+          p.real3 = p.real3 or setmetatable({}, { __mode = "k" }); p.real3[m] = real
           if real <= 0 then
             later[#later + 1] = { t = "motion", mon = m, motion = "faint" }
             later[#later + 1] = { t = "faint", mon = m }
@@ -597,7 +722,11 @@ function S3.draw(battle)
       local tm = ev.target and p.monOf and p.monOf[ev.target]
       if um then
         p:push({ t = "msg", silent3 = true, vars = { [0x0F] = um, [0x28] = { move = ev.move } } })
-        p:push({ t = "motion", mon = um, motion = ev.special and "special" or "attack", targets = { tm } })
+        -- spread3d1 (user: "the camera only showed the first pokemon hit by the self destruct move, you can hear it go off on the others")
+        local all = { tm }
+        for _, tb in ipairs(ev.targets or {}) do local o = p.monOf[tb]; if o and o ~= tm and o ~= um then all[#all + 1] = o end end
+        p.spread3 = #all > 1 and { at = p.t } or nil
+        p:push({ t = "motion", mon = um, motion = ev.special and "special" or "attack", targets = all, keepPend = #all > 1 or nil })
       end
     elseif ev.kind == "catch" then
       local tm = ev.target and p.monOf and p.monOf[ev.target]
@@ -614,7 +743,15 @@ function S3.draw(battle)
     end
   end
   st.ev3 = {}
+  S3.hitDrain(p)
+  if p.spread3 and #later > 1 then -- hold3d1: every hit first, then the falls
+    local hits, falls = {}, {}
+    for _, e in ipairs(later) do local l = e.motion == "damage" and hits or falls; l[#l + 1] = e end
+    for _, e in ipairs(falls) do hits[#hits + 1] = e end
+    later = hits
+  end
   for _, e in ipairs(later) do p:push(e) end
+  if p.spread3 and p.t - p.spread3.at > S3.SPREAD_S and not p.cur and #p.queue == 0 then p.spread3, p.cam36pend, p.fx4move = nil, nil, nil end -- (a target it missed: poison later in the turn is no hit of it)
   -- the trainers stand during the intro (and the thrower stands for a catch)
   for k, a in pairs(p.trainers) do
     if a then
@@ -651,12 +788,16 @@ function S3.draw(battle)
   -- the windows
   p.cmd, p.msg = nil, nil
   p.phase = "message"
+  -- the host's first command menu ends XD's opening (src/xd/Xd40Go waits for its
+  -- own "command" event, which never comes here: one side's HP box stayed off for
+  -- the whole battle)  -- battleui1
+  if p.xd and (battle.phase == "menu" or battle.phase == "moveSelect") then p.go22done, p.go22show = true, nil end
   if battle.phase == "menu" then
     p.phase = "command"
     local acts = battle:menuActions()
     local MAP = { fight = 1, item = 2, pkmn = 3, run = 4 }
     local chooser = battle.menuBattler and battle:menuBattler() or battle.player
-    p.cmd = { stage = "cmd", sel = MAP[acts[battle.menuIndex or 1]] or 1,
+    p.cmd = { stage = "cmd", fourth = S3.hostFourth(battle), sel = MAP[acts[battle.menuIndex or 1]] or 1,
       prompt = ("What will %s do?"):format(chooser and chooser.name or "") }
   elseif battle.phase == "moveSelect" then
     p.phase = "command"
@@ -690,19 +831,25 @@ function S3.draw(battle)
     for line in (text .. "\n"):gmatch("(.-)\n") do
       if n >= typed then break end
       local take = math.min(#line, typed - n)
+      -- never half a letter: the host counts its own glyphs, and a name's
+      -- accented letter cut in two raised in XD's text (its windows vanished)
+      while take > 0 and take < #line and (line:byte(take + 1) or 0) >= 0x80 and line:byte(take + 1) < 0xC0 do take = take - 1 end
       out[#out + 1] = line:sub(1, take)
       n = n + take
     end
     p.msg = { text = table.concat(out, "\n"), full = true, t = 0 }
   end
   pcall(require("src.colosseum.models.StageAnim").update, p, dt)
-  local W, H = S3.SURFACE_W, S3.SURFACE_H
   local L = { view = { x = 0, y = 0, w = W, h = H } }
   local okD, err = pcall(p.draw3d, p, L)
   if not okD then
     st.draw3dErrors = (st.draw3dErrors or 0) + 1
     if st.draw3dErrors == 1 then log("3D draw failed: %s", tostring(err)) end
   end
+  -- A WHOLE SCREEN OVER THE BATTLE (the host's party list, its bag) that leaves
+  -- room beside itself on a wide window: the scene goes on there, without the
+  -- HP boxes cut in half by the screen's edge.  -- battleui1
+  if S3.covered(battle) then return end
   -- XD: its own HP boxes, ball rows, line bubble and command / move windows (XdBattleHud)  -- battlestyle3
   if p.xd then
     if battle.phase == "menu" and p.cmd then
@@ -736,6 +883,10 @@ function S3.draw(battle)
   local Wn, ui = GameWindows.get(p.f), GameUi.get(p.f)
   if Wn and ui then
     ui:begin(L)
+    -- the HP boxes keep their distance to the screen's edges on a wide window,
+    -- as in Colosseum's own battles (render/gfx/GfxHud10 reads the view there)
+    local okW, Hud10 = pcall(require, "src.colosseum.render.gfx.GfxHud10")
+    if okW then Hud10._view = L.view end
     pcall(p.hpBoxes, p, Wn, ui)
     if p.phase == "command" then
       local okC, errC = pcall(S3.commandWindows, p, Wn, ui, L)
@@ -757,7 +908,8 @@ function S3.commandWindows(p, Wn, ui, L)
     local id = BA.WIN.CMD
     Wn:drawWindow(ui, id, P.windowOpts(Wn, ui, id, { label = function(el, k)
       local e = el.e
-      if e.m and e.m > 0 then return clean(p.d.common[e.m] or ""), k == c.sel and GOLD or WHITE, 1 end
+      -- (the fourth entry is the HOST's RUN, not Colosseum's CALL)
+      if e.m and e.m > 0 then return k == 4 and c.fourth or clean(p.d.common[e.m] or ""), k == c.sel and GOLD or WHITE, 1 end
       return nil
     end }))
     local pe = Wn.doc.elements[BA.CMD_EL.prompt]

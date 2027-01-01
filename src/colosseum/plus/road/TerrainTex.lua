@@ -176,7 +176,9 @@ function TT.image(k)
   local i = TT._img[k]
   if i then return i end
   if k == 7 and require("src.colosseum.plus.road.Foliage1").ON then i = require("src.colosseum.plus.road.Foliage1").image(TT.imageData(k)); TT._img[k] = i; return i end -- foliage1: coverage-kept mip levels, clamped
+  if TT._data[k] == nil then i = require("src.colosseum.plus.polish.FloorTex2").image(TT, k); if i then TT._img[k] = i; return i end end -- cpfloor2: the wide GPU-painted pictures (polish/FloorTex2)
   i = love.graphics.newImage(TT.imageData(k), { mipmaps = true })
+  if k ~= 7 then pcall(function() require("src.colosseum.render.gfx.GfxDroid60").solid[i] = true end) end -- droid604: the land maps return no alpha = 1 (7 = the cover's shapes)
   i:setFilter("linear", "linear")
   pcall(i.setMipmapFilter, i, "linear")
   i:setWrap("repeat", "repeat")
@@ -192,6 +194,8 @@ function TT.cache()
   local byName = {}
   for k, n in pairs(TT.NAMES) do byName[n] = k end
   cacheObj = { get = function(_, name)
+    if type(name) == "string" and name:sub(1, 13) == "plusroadwall_" then local okW, w = pcall(require("src.colosseum.plus.road.RoadDress1").wallImage, name); if okW then return w end; pcall(function() require("src.core.Logger").warn("road dress wall: %s", tostring(w)) end); return TT.image(4) end -- roaddress1
+    if type(name) == "string" and name:sub(1, 14) == "plusroaddress_" then return require("src.colosseum.plus.road.RoadDress1").image(name) end -- roaddress1: a filled place's painted floor
     local k = byName[name]
     if not k then return nil end
     local ok, img = pcall(TT.image, k)
@@ -222,7 +226,8 @@ require("love.filesystem")
 pcall(require, "love.timer")
 local ok, err = pcall(function()
   local TT = require("src.colosseum.plus.road.TerrainTex")
-  for k = 1, 7 do out:push({ k = k, data = TT.imageData(k) }) end -- polish5: + kind 5 snow; offroad1: + kind 6 grass; offroad3: + 7 cover
+  local wide = require("src.colosseum.plus.polish.FloorTex2").ON -- cpfloor2: 1-6 are painted on the GPU when first drawn (polish/FloorTex2)
+  for k = 1, 7 do out:push({ k = k, data = (k == 7 or not wide) and TT.imageData(k) or nil }) end -- polish5: + kind 5 snow; offroad1: + kind 6 grass; offroad3: + 7 cover
   local okB, BF = pcall(require, "src.colosseum.plus.road.RoadBiomeFx")
   if okB and BF.decalData then out:push({ k = "decal", data = BF.decalData() }) end
   if okB and BF.noiseData then out:push({ k = "noise", data = BF.noiseData() }) end

@@ -66,7 +66,7 @@ local props = {
   { id = "rm_sled", piece = "crowns.sled", x = 92, y = 0, z = -250, f = 70 },
   { id = "rm_flood", piece = "crowns.floodrig", x = -102, y = 0, z = -280, f = 40 },
   { id = "rm_crate1", piece = "crowns.crate", x = 70, y = 0, z = -300, f = 10 },
-  { id = "rm_crate2", piece = "crowns.crate", x = -140, y = 0, z = -270, f = 60 },
+  { id = "rm_crate2", piece = "crowns.field_case", x = -140, y = 0, z = -270, f = 60 },
 }
 return {
   kind = "room",
@@ -88,8 +88,8 @@ return {
       cliffs = { surface = "rock" },
       lumps = { { x = -160, z = 200, r = 22, h = 8 }, { x = 180, z = 190, r = 20, h = 7 }, { x = -290, z = -40, r = 24, h = 10 }, { x = 292, z = -10, r = 22, h = 9 } },
     },
-    polish = { edge = { h = 5, s = "wall", cap = "trim", face = "wall", drop = 18, clear = { 0 }, apron = { s = "floor", tint = { 150, 170, 150 }, hold = 0.5 } },
-      faces = { inset = 5, peaks = 26, tint = { 160, 168, 182 } }, scree = { n = 5, r = 8, h = 6 },
+    landEdge = { h = { 48, 70 }, tint = { 206, 214, 226 }, coverTint = { 150, 172, 140 }, seed = 45 }, -- cpmap2: cold mountain cliffs round the lake (polish/LandEdge2)
+    polish = { faces = false, -- cpmap2: no box lip along the camera's side: the shore runs on
       patches = {
         { x = 0, z = -268, r = 70, s = "meadow", tint = { 210, 222, 236 } },       -- frost where they froze SUICUNE (north shore)
         { x = 0, z = -30, r = 150, s = "meadow", tint = { 126, 150, 110 } },       -- the wet south shore
@@ -97,7 +97,7 @@ return {
         { x = 230, z = -150, r = 80, s = "meadow", tint = { 110, 136, 100 } },
       } },
   },
-  backdrop = { kind = "mesas", x0 = -320, z0 = -320, x1 = 320, z1 = 300, rim = 60, southTop = -2 }, -- run b: the summit backdrop showed a flat plane past the east edge
+  backdrop = { land = true, kind = "mesas", --[[ cpmap2 ]] x0 = -320, z0 = -320, x1 = 320, z1 = 300, rim = 60, southTop = -2 }, -- run b: the summit backdrop showed a flat plane past the east edge
   ocean = {
     lake = { water = { "rm_lake" }, y = 1.0, minY = 0.4 },
   },

@@ -492,6 +492,7 @@ function M.run(ed, name, after, extra)
   h.redo = {}
   M.stats.commands = M.stats.commands + 1
   M.last = cmd
+  if cmd.digA then local okD, r = pcall(function() return require("src.colosseum.plus.outpost.OutpostDig1").dug(ed, cmd.digB, cmd.digA) end); if okD then cmd.found = r else M.lastError = tostring(r) end end -- outunlock1: what lay in the dug ground (undo / redo never pay)
   return true, cmd
 end
 
@@ -567,6 +568,7 @@ function M.place(ed, bid, t, extra)
   local p = { n = newN(ed.base), b = bid, x = t.x, z = t.z }
   M.setT(p, t)
   if extra then p.mat, p.col, p.g = extra.mat, extra.col, extra.g end
+  if extra and extra.mx then p.mx = true end -- opad2: SAME PIECE of a mirrored piece
   local dig
   if M.T(p).y < -1.5 and bd.layer == "floor" then dig = M.digFor(ed, p, bd) end
   local ok, why = M.check(ed.dig and ed or ed, p)

@@ -337,6 +337,7 @@ function F:tryMove(mx, mz)
   local p, coll = self.player, self.coll
   local nx, nz = p.x + mx, p.z + mz
   nx, nz = coll:pushWalls(nx, p.y, nz, p.radius, p.height)
+  local Slope = package.loaded["src.colosseum.plus.road.BikeSlope1"]; if Slope then nx, nz = Slope.walk(coll, p.x, p.y, p.z, nx, nz) end -- roadkit1: on the open roads no walking up more than 60 degrees
   -- NPC cylinders
   for _, n in ipairs(self.npcs) do
     local dx, dz = nx - n.x, nz - n.z
@@ -349,7 +350,7 @@ function F:tryMove(mx, mz)
     end
   end
   local y, t = coll:floorAt(nx, nz, p.y, FC.STEP)
-  if not y or not FC.walkable(t) then return false end
+  if not y or not (FC.walkable(t) or (Slope and y <= p.y and Slope.landOf(coll))) then return false end -- roadkit1: down a cliff of the open road is free (nobody is ever stuck on a face)
   p.x, p.z, p.y = nx, nz, y
   p.floorAttr = t.attr
   return true
@@ -368,6 +369,7 @@ function F:update(dt)
   pcall(require("src.colosseum.field.HoOh73").tick, self, dt) -- story73: the disc's HO-OH gift after a CONTINUE (0x800886D0)
   -- camera turn / zoom (keyboard, right stick)
   local k = love.keyboard.isDown
+  local camY0, camP0 = self.camYaw, self.camPitch -- coordfix camground: before the player's input
   if k("q") then self.camYaw = self.camYaw - dt * 1.8 end
   if k("e") then self.camYaw = self.camYaw + dt * 1.8 end
   if k("=") or k("kp+") then self.camDist = self.camDist * (1 - dt * 1.2) end
@@ -387,6 +389,8 @@ function F:update(dt)
   do local cy, cp, cz = require("src.colosseum.PadInput41").camera() -- r41: triggers zoom, a raw pad's 2nd stick turns
     self.camYaw, self.camPitch = self.camYaw + cy * dt * 2, self.camPitch + cp * dt * 1.2
     if cz ~= 0 then self.camDist = self.camDist * (1 + cz * dt * 1.2) end end
+  do local FP = package.loaded["src.colosseum.plus.outpost.OutpostFirst16"]; if FP and FP.on then self.camYaw = 2 * camY0 - self.camYaw end end -- fplook1: the stick / Q E swing the camera round Wes (right = the view turns left); through his eyes right looks right
+  if self.camAdjust then pcall(self.camAdjust, self, camY0, camP0) end -- coordfix camground: CAMERA SPEED / INVERT on the input alone
   self.camPitch = math.max(0.12, math.min(1.35, self.camPitch))
   self.camDist = math.max(25, math.min(600, self.camDist))
   -- movement, camera-relative
@@ -404,6 +408,7 @@ function F:update(dt)
     if not xv then local okc, cv, cr = pcall(require("src.colosseum.field.ColoWalk1").playerSpeed, self, p, mag, walk); if okc and cv then xv, role = cv, cr or role end end -- colowalk1: Colosseum's player speed from 0x8012E388 / 0x80188214 (src/colosseum/field/ColoWalk1)
     p:setRole(role)
     local speed = xv or Actor.clipSpeed(p.m, p.clipIx) or Actor.DEFAULT_SPEED[role]
+    do local RS = package.loaded["src.colosseum.plus.shoes.RunShoes"]; if RS then local okR, v = pcall(RS.apply, self, p, speed, walk or role == "walk"); if okR and v then speed = v end end end -- shoes1: HEART OF ORRE's RUNNING SHOES (hold B)
     self.speed = speed
     -- turn toward the stick, move along the facing once roughly aligned
     local want = math.deg(math.atan2(dx, dz))
@@ -420,7 +425,8 @@ function F:update(dt)
         if not self:tryMove(mx, 0) and not self:tryMove(0, mz) then self.blocked = self.blocked + 1 end
       end
     end
-  elseif not (self.scripts and self.scripts.cut and self.scripts.cut:drivesPlayer(true)) then -- round 7: scenes animate Wes
+  else do local RS = package.loaded["src.colosseum.plus.shoes.RunShoes"]; if RS then RS.rest(p) end end end -- shoes1
+  if mag <= 0.15 and not (self.scripts and self.scripts.cut and self.scripts.cut:drivesPlayer(true)) then -- round 7: scenes animate Wes
     p:setRole("idle")
     self.speed = 0
   end
@@ -438,9 +444,11 @@ function F:update(dt)
   -- camera follow (smoothed)
   local tx, ty, tz = p.x, p.y + (self.camHeight or F.FIRST_CAMERA.height), p.z -- xd34s: a room's own look height (Xd34Cam)
   if self.camFollow7 then local X10 = package.loaded["src.xd.XdCut10"]; if X10 then tx, ty, tz = X10.target(self, tx, ty, tz) end end -- xdcut7: XD's follow camera (33.18 / 33.33 / 33.62; src/xd/XdCut10; Colosseum never sets it)
+  do local CE3 = package.loaded["src.colosseum.plus.polish.CamEdge3"]; if CE3 then tx, tz = CE3.hold(self, tx, tz) end end -- cpmap3: a + room's ends hold the camera (plus/polish/CamEdge3; disc rooms and XD: untouched)
   local c = self.camTarget
   local s = 1 - math.exp(-dt * 8)
   c[1], c[2], c[3] = c[1] + (tx - c[1]) * s, c[2] + (ty - c[2]) * s, c[3] + (tz - c[3]) * s
+  pcall(require("src.colosseum.field.CamGround").guard, self, dt) -- coordfix camground: never under the ground (field/CamGround)
   -- pulled in front of a wall that would hide the player (fast in, slow out)
   local want = self.camDist
   if self.occ and not self.noOcclusion then
@@ -636,6 +644,7 @@ function F:draw3d(L)
   local before = g.getStats()
   local vp, view = self:camera(vw, vh)
   self.viewProj, self.viewMat = vp, view
+  if self._plusCut then require("src.colosseum.plus.polish.CutAway1").frame(self, vp, view, vw, vh) end -- cptc1: Heart of Orre sessions only (set by PlusField:inject): see-through round Wes when a roof / building hides him
   local opts = { flipY = -1, texMatrix = true, lights39 = self.lights39 } -- xd39o3: a scene file's lights (src/xd/Xd39Lights) for every character
   if self.room then
     self.room:draw(vp, { flipY = -1, texMatrix = true, view = view, noCull = self.noCull, pass = require("src.colosseum.render.XluPass77").first(self), lights = self.lights39 }) -- xd39o3: + the scene file's lights (nil = as before) -- story77: opaque parts now, translucent after the actors (render/XluPass77)
@@ -649,6 +658,8 @@ function F:draw3d(L)
   -- round 7: the partner (FieldCutscene)
   local pa = self.partner
   if pa and self.scripts and self.scripts.cut and self.scripts.cut:partnerShown() then pa:draw(vp, view, opts) end
+  do local GL = package.loaded["src.colosseum.plus.glide.GlideLook1"]; if GL then pcall(GL.draw3d, self, vp, view, opts) end end -- glide1: the glider in his hands (plus/glide)
+  do local EC = package.loaded["src.colosseum.plus.egg.EggCarry"]; if EC then local ok, e = pcall(EC.draw3d, self, vp, view, opts); if not ok then EC.stats.err = tostring(e) end end end -- eg1: the egg in his arms (plus/egg)
   do local FW = package.loaded["src.colosseum.follow.Follow"]; if FW then pcall(FW.draw3d, self, vp, view, opts) end end -- follow1: the walking POKeMON (follow/Follow)
   do local HF = package.loaded["src.colosseum.plus.finds.FindSparkle"]; if HF then pcall(HF.draw3d, self, vp, view, opts) end end -- hidfx1: + hidden finds' ground sparkle (plus/finds/FindSparkle; + sessions only)
   if self.scripts and self.scripts.cut and self.scripts.cut.spot60 then pcall(require("src.colosseum.field.Spot60").draw3d, self, vp, view, opts) end -- story60: native 131's surprise model

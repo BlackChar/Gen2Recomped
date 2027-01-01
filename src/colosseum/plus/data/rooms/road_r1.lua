@@ -43,7 +43,7 @@ local room = { -- (ROAD round 2: named so the round-2 block below can add to it)
     -- stops (15.3): a marker circle by the road; its people / zones are this room's entities below
     stops = {
       { id = "relay_hut", title = "SABLE FLATS RELAY HUT", kind = "camp", x = 372, z = 9000, r = 260, fly = 3, -- round 9: a FLY target (entry 3)
-        decor = { { "outskirt.crate_weathered_a", 80, -60, 20, 1 }, { "outskirt.drum_green", 70, 70, 0, 1 }, { "original.campfire", -30, -40, 0, 1 } } }, -- ROAD round 1
+        decor = { { "outskirt.crate_weathered_a", 130, 128, 20, 0.7 }, --[[ smallbugs: was 80, -60 at full size: a 60 u crate between CORRA and the camera ]] { "outskirt.drum_green", 70, 70, 0, 1 }, { "original.campfire", -30, -40, 0, 1 } } }, -- ROAD round 1
       -- ROAD round 1 (15.13): the spring in Sable Flats' side valley, off the road (a pool: SURF + its table)
       { id = "sable_spring", title = "SABLE SPRING", kind = "oasis", x = -260, z = 13000, r = 340,
         decor = { { "phenac.palm", 130, 30, 0, 1.2 }, { "original.palm_short", -110, 80, 20, 1.3 }, { "original.reeds", 100, -70, 0, 1 },
@@ -312,7 +312,7 @@ do
   put(room.props, "sable_ranch_prop1", 815, 15400, 179)
   put(room.props, "sable_ranch_prop2", 671, 15400, 179)
   put(room.props, "sable_ranch_prop3", 415, 15440, 249)
-  put(room.props, "sable_ranch_prop4", 515, 15510, 269)
+  put(room.props, "sable_ranch_prop4", 575, 15575, 269) -- townfit4: was 515,15510, straight before the mart's door; now between mart and house
   put(room.props, "sable_ranch_prop5", 373.14, 15364.46, 269)
   put(room.props, "sable_ranch_prop6", 455, 15480, 269)
   put(room.npcs, "sable_ranch_folk1", 376.41, 15457.21, 0)

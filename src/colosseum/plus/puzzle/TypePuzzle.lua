@@ -75,6 +75,7 @@ M.THINGS = {
   silk_bridge = { type = "BUG", how = "gap", fx = "silk", w = 26, d = 56 },
   shadow_door = { type = "DARK", how = "block", fx = "shadow", w = 36, d = 10, h = 34 },
   dragon_seal = { type = "DRAGON", how = "block", fx = "dragon", w = 44, d = 12, h = 40 },
+  whirl       = { type = "WATER", how = "block", fx = "water", w = 44, d = 30, h = 92 }, -- deep1: an underwater whirlpool (drawn by deepsea/DeepSea; WHIRLPOOL or a WATER type calms it)
 }
 M.REACH = 15
 
@@ -159,6 +160,7 @@ function M.candidates(f, def, list)
   for i, m in ipairs(list or party(f)) do
     local types = M.speciesTypes(f, m.species)
     local ok, w = M.eligible(def, m, types, def.move and moveTypes(f, m) or nil)
+    if def.knows and not m.egg and (m.hp or 1) > 0 then local okK, kn = pcall(require("src.colosseum.plus.hm.HmCore").knows, m, def.knows); if okK and kn then ok = true end end -- deep1: a POKeMON that knows the very move (WHIRLPOOL) will do, whatever its type
     if ok then out[#out + 1] = { member = m, index = i } elseif w == "fainted" or (w == "move" and why ~= "fainted") then
       -- (a fainted member of the right type says so; else the move rule)
       local t2 = types and M.eligible({ need = def.need, thing = def.thing }, { hp = 1 }, types)
@@ -499,6 +501,9 @@ K.tp_dragon_seal = function(B, a)
   for i = 0, 5 do local an = i / 6 * math.pi * 1.6; box(B, sin(an) * w * 0.22, d / 2 + 0.2, h * 0.5 + cos(an) * h * 0.25, h * 0.5 + cos(an) * h * 0.25 + 2.5, 2.4, 0.3, P.dragonGlyph, an, false) end
 end
 K.tp_dragon_seal_done = function(B, a) local w, d, h = arg3(a, 44, 12, 40); sealFrame(B, w, d, h) end
+-- deep1: an underwater whirlpool: the scoured ring of sand under it (the funnel itself: deepsea/DeepSea) / the ring lying still
+K.tp_whirl = function(B, a) local n = 16; for i = 0, n - 1 do local an = i / n * 2 * math.pi; box(B, sin(an) * 13, cos(an) * 13, 0, 1.4 + (i % 3) * 0.5, 3.2, 2.2, i % 2 == 0 and P.sand or P.sandDark, an) end end
+K.tp_whirl_done = function(B, a) local n = 12; for i = 0, n - 1 do local an = i / n * 2 * math.pi; box(B, sin(an) * 14, cos(an) * 14, 0, 0.7 + (i % 3) * 0.3, 3.0, 2.4, P.sand, an) end end
 
 function M.modelKind(o)
   if o.kind ~= "type" then return nil end
@@ -645,6 +650,7 @@ function M.emit(a, fx, burst)
     local c = spec.c[1 + math.floor(rnd() * #spec.c)]
     local p = { x = at[1] + (rnd() - 0.5) * (fx.w or 16), y = at[2] + 2 + rnd() * (fx.h or 10), z = at[3] + (rnd() - 0.5) * (fx.w or 16) * 0.5,
       vx = vx, vy = spec.up * (0.5 + rnd()), vz = vz, s = spec.s * (0.7 + rnd() * 0.6), c = c, life = spec.life * (0.7 + rnd() * 0.5), dust = spec.dust or nil }
+    p.look = fx.kind -- cpfxp1: its own picture (fx/FieldFx.LOOK: flames, drops, leaves, crystals ...)
     if spec.ring then p.x, p.z, p.y = at[1], at[3], at[2] + 8 end
     if spec.swirl then p.vx, p.vz = p.vx * 0.4 + cos(an + 1.6) * 30, p.vz * 0.4 + sin(an + 1.6) * 30 end
     a.parts[#a.parts + 1] = p
@@ -689,6 +695,9 @@ function M.script(session, f, st, o)
     local tname = M.typeName(want[1])
     if #want > 1 then local n = {}; for _, t in ipairs(want) do n[#n + 1] = M.typeName(t) end; tname = table.concat(n, " or ") end
     local vars = { type = tname }
+    -- pitegg2 (player: "party was full, come back when you have space ... wasn't able to be picked up"): what was left in the dug-out
+    -- pit waits there: until the flag `left` is set, A on it starts the same script again (it only ever ran once, right after the digging)
+    if o.solved and d.solvedScript and d.left and not session.store:flag(d.left) then session._afterScript = d.solvedScript; return end
     if o.solved then p.say(d.doneLook or ("tp." .. d.thing .. "_done"), vars); return end
     p.say(d.look or ("tp." .. d.thing .. "_look"), vars)
     p.say(d.hint or ("tp." .. d.thing .. "_hint"), vars)
@@ -725,6 +734,7 @@ function M.script(session, f, st, o)
     p.say(d.solvedLine or ("tp." .. d.thing .. "_solved"), { mon = mon, type = tname })
     if member.loan then p.say("tp.lend_back", { mon = mon }) end
     if d.item then p.giveItem(d.item, d.n or 1) end
+    if d.solvedScript then session._afterScript = d.solvedScript end -- pitegg1: what the puzzle was for happens at once (PlusBoot starts it when this one has ended)
   end
 end
 

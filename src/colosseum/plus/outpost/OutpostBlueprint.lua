@@ -65,8 +65,23 @@ function M.encode(bp)
     if tonumber(q.sp) then w[#w + 1] = "sp=" .. floor(tonumber(q.sp)); if q.sh then w[#w + 1] = "sh=1" end end -- cpstat2: a statue pedestal's POKeMON
     out[#out + 1] = table.concat(w, " ")
   end
+  -- obuild3: a shared BASE's snapped heights (bp.seats[i] = piece i's level above the datum, u): one "group" line, because an
+  -- older client refuses a whole base over an unknown key=value but reads any group line as a group's name and moves on
+  if bp.seats and next(bp.seats) then
+    local w = {}
+    for i = 1, #bp.pieces do local v = tonumber(bp.seats[i]); if v then w[#w + 1] = ("%d:%d"):format(i, floor(v * 100 + 0.5)) end end
+    if #w > 0 then out[#out + 1] = ("group %d S1 %s"):format(M.SEAT_GROUP, table.concat(w, ",")) end
+  end
+  -- outunlock1: pieces an older client does not know (bp.more[i] = piece i's real id; its b = a stand-in), the same way
+  if bp.more and next(bp.more) then
+    local w = {}
+    for i = 1, #bp.pieces do if bp.more[i] then w[#w + 1] = i .. ":" .. bp.more[i] end end
+    if #w > 0 then out[#out + 1] = ("group %d M1 %s"):format(M.MORE_GROUP, table.concat(w, ",")) end
+  end
   return table.concat(out, "\n") .. "\n"
 end
+M.MORE_GROUP = 990004 -- outunlock1
+M.SEAT_GROUP = 990003 -- obuild3: (no base numbers its groups that high)
 
 function M.decode(text)
   if type(text) ~= "string" or #text > 400000 then return nil, "text" end
@@ -78,7 +93,19 @@ function M.decode(text)
   for i = 2, #lines do
     local l = lines[i]
     local g, gname = l:match("^group (%d+) ?(.*)$")
-    if g then bp.groups[tonumber(g)] = { name = gname }
+    if g and tonumber(g) == M.SEAT_GROUP and gname:sub(1, 3) == "S1 " then -- obuild3: the snapped heights
+      bp.seats = {}
+      for i2, v in gname:sub(4):gmatch("(%d+):(%-?%d+)") do
+        i2, v = tonumber(i2), tonumber(v)
+        if i2 >= 1 and i2 <= M.MAX_PIECES and v >= -20000 and v <= 40000 then bp.seats[i2] = v / 100 end
+      end
+    elseif g and tonumber(g) == M.MORE_GROUP and gname:sub(1, 3) == "M1 " then -- outunlock1: the real ids of stand-ins
+      bp.more = {}
+      for i2, id in gname:sub(4):gmatch("(%d+):([%w_]+)") do
+        i2 = tonumber(i2)
+        if i2 >= 1 and i2 <= M.MAX_PIECES and #id <= 48 then bp.more[i2] = id end
+      end
+    elseif g then bp.groups[tonumber(g)] = { name = gname }
     else
       local q = {}
       for k, v in l:gmatch("(%w+)=(%S+)") do

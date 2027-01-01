@@ -254,8 +254,8 @@ return {
       if p.scenePlay then
         p.scenePlay("seen_dome", {
           { on = { "lq05_lock_console", "player" }, frame = "two", from = 0, say = "arrive_dome" },
-          { on = "a_core", frame = "medium", from = 0, elev = 38, secs = 2.4, hold = 0.6 },
-          { on = "player", frame = "two", with = "rui", secs = 1.2, who = "rui", say = "rui_dome" },
+          { on = "a_core", frame = "medium", from = 0, elev = 38, secs = 0, hold = 3.0 }, -- smallbugs: a cut (the flight there went through the dome's roof)
+          { on = "player", frame = "two", with = "rui", secs = 0, who = "rui", say = "rui_dome" },
         })
         return
       end
@@ -310,9 +310,9 @@ return {
       if p.flag("seen_cage") then return end
       -- SCENE: THE CAPTIVE REVEALED - KYOGRE in the pressure cage, then CAPTAIN ONDRA on the gallery above it
       sceneIn(p)
-      cam(p, { 0, 110, 200 }, { 0, 10, -46 }, 0)
+      cam(p, { 0, 110, 200 }, { 0, 24, -60 }, 0) -- cpcanim5 (was 0, 10, -46)
       p.wait(0.4)
-      cam(p, { 70, 60, 50 }, { 0, 4, -46 }, 3.0)
+      cam(p, { 104, 84, 128 }, { -6, 32, -64 }, 3.0) -- cpcanim5: the whole of KYOGRE in its cage (70, 60, 50 stood against its flank)
       sound(p, 0x47)
       p.speaker(nil); p.say("arrive_cage")
       cam(p, { 30, 70, -100 }, { 0, 34, -210 }, 2.2)

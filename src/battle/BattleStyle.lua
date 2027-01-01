@@ -605,6 +605,13 @@ function BattleStyle.scope(battle, fn, ...)
   if not gc then
     BattleStyle.ensureLook(st)
     Font.restoreState(st.ctx.fontSnap)
+    -- the donor's own HUD tiles, never the host's or another donor's -- battleui1
+    local HT = require("src.render.HudTiles")
+    if HT.captureState then
+      saved.hud = HT.captureState()
+      st.hudSnap = st.hudSnap or { font = st.draw and st.draw.font }
+      HT.restoreState(st.hudSnap)
+    end
     saved.theme = themeSnapshot()
     themeRestore(st.ctx.themeSnap)
   end
@@ -695,6 +702,11 @@ function BattleStyle.scope(battle, fn, ...)
   Assets.resolve = saved.resolve
   if saved.expPixels then HudTiles.expBarPixels = saved.expPixels; battle.expShown = saved.expShown end
   if saved.theme then themeRestore(saved.theme) end
+  if saved.hud then
+    local HT = require("src.render.HudTiles")
+    st.hudSnap = HT.captureState()
+    HT.restoreState(saved.hud)
+  end
   Font.restoreState(saved.font)
   battle.data = saved.data
   battle.game = saved.game
@@ -737,6 +749,8 @@ function BattleStyle.detach(battle, why)
   if battle.data == st.update then battle.data = st.hostData end
   battle.colorFxReady = nil
   battle.battleStyleFallback = why
+  -- (its own style's surround again: see bgMode's answer for a GameCube donor)
+  if battle.bgMode then battle.isOpaque = battle:bgMode() ~= "world" end
   log("battle back to its OWN style: %s", tostring(why))
 end
 
@@ -753,6 +767,19 @@ end
 -- ---------------------------------------------------------------------------
 -- the hooks into BattleState (installed once, from the end of BattleState.lua)
 -- ---------------------------------------------------------------------------
+
+-- Does a whole screen of the host's (its party list, its bag) stand over this
+-- battle? A YES/NO or a text box does not count.  -- battleui1
+function BattleStyle.covered(battle)
+  local game = battle.battleStyle and battle.battleStyle.realGame or battle.game
+  local states = game and game.stack and game.stack.states or {}
+  for i = #states, 1, -1 do
+    local s = states[i]
+    if s == battle then return false end
+    if s and (s.isOpaque or (s.wantsFillScale and s:wantsFillScale())) then return true end
+  end
+  return false
+end
 
 local LAYOUT = {
   gb1 = "classic", gb2 = "classic", gba = "gen3", ds4 = "gen4", ds5 = "gen4", gc = "gen3",
@@ -778,6 +805,7 @@ function BattleStyle.install(BattleState)
     local st = self.battleStyle
     if not st then return origWide(self) end
     if LAYOUT[st.ctx.family] ~= "classic" then return false end
+    if BattleStyle.covered(self) then return false end -- (see holdsUISurface below)
     local options = st.realGame and st.realGame.save and st.realGame.save.options
     return options and options.battleLayout == "wide" or false
   end
@@ -862,14 +890,45 @@ function BattleStyle.install(BattleState)
     end
   end
 
-  -- Colosseum's 640x480 scene fills the window (its own renderer scales it
-  -- to the screen, not in whole Game Boy pixels)
-  local origFill = BattleState.wantsFillScale
-  if type(origFill) == "function" then
-    function BattleState:wantsFillScale(...)
-      local st = self.battleStyle
-      if st and st.ctx.family == "gc" then return true end
-      return origFill(self, ...)
+  -- COLOSSEUM / XD PAINT THE WINDOW, NOT THE UI SURFACE.  -- battleui1
+  --
+  -- The picture used to be drawn at 640x480 ON the UI surface. That put it in
+  -- a 4:3 box on every wide window; and the surface is resized to the host's
+  -- own 240x160 (160x144, 256x192) as soon as a party list, a bag or a YES/NO
+  -- stands over the battle, so those frames showed one corner of the battle
+  -- with the map or the menu in pieces around it. Now the battle is one
+  -- picture the size of the window (Renderer.sceneBack, painted by
+  -- paintWindow before the states draw), and the surface stays the host's own
+  -- for everything the host lays over it.
+  local function gcStyle(self)
+    local st = self.battleStyle
+    return st and st.ctx.family == "gc" and st or nil
+  end
+  function BattleState:paintsWindow() return gcStyle(self) ~= nil end
+  function BattleState:paintWindow()
+    if not gcStyle(self) then return end
+    return BattleStyle.scope(self, require("src.battle.BattleStyle3D").draw, self)
+  end
+  -- A DONOR'S SURFACE IS LET GO UNDER THE HOST'S WHOLE SCREENS: a party list
+  -- is 240x160 on a GBA host, and centred in a Game Boy donor's 304x144 or over
+  -- a DS donor's touch strip it lost its first rows or the line at its bottom.
+  -- The battle is behind it, out of sight, for as long as it is up.  -- battleui1
+  for name, answer in pairs({ holdsUISurface = false, heldPanelRows = 0 }) do
+    local orig = BattleState[name]
+    if type(orig) == "function" then
+      BattleState[name] = function(self, ...)
+        if self.battleStyle and BattleStyle.covered(self) then return answer end
+        return orig(self, ...)
+      end
+    end
+  end
+  for name, answer in pairs({ holdsUISurface = false, bgMode = "black" }) do
+    local orig = BattleState[name]
+    if type(orig) == "function" then
+      BattleState[name] = function(self, ...)
+        if gcStyle(self) then return answer end
+        return orig(self, ...)
+      end
     end
   end
 
@@ -879,6 +938,14 @@ function BattleStyle.install(BattleState)
   if type(origPerform) == "function" then
     function BattleState:performMove(user, target, moveInst, isCalled, suppressAnimation, ...)
       local st = self.battleStyle
+      -- spread3d1: a move with several targets comes once for each, the later ones without an animation: the same move, one more target
+      if st and st.ctx.family == "gc" and suppressAnimation and target and type(moveInst) == "table" then
+        local e = st.lastMove3
+        if e and e.user == user and e.id == moveInst.id then
+          e.targets[#e.targets + 1] = target
+          st.hold3 = st.hold3 or { n = 0 } -- hold3d1: the next lines wait for the hits (a move on one target runs on as before: waiting made every battle drag)
+        end
+      elseif st then st.lastMove3 = nil end
       if st and st.ctx.family == "gc" and not suppressAnimation and type(moveInst) == "table" then
         pcall(function()
           local S3 = require("src.battle.BattleStyle3D")
@@ -887,7 +954,8 @@ function BattleStyle.install(BattleState)
           local special = ({ FIRE = 1, WATER = 1, GRASS = 1, ELECTRIC = 1, PSYCHIC = 1, ICE = 1, DRAGON = 1, DARK = 1 })[t or ""]
           st.ev3 = st.ev3 or {}
           st.ev3[#st.ev3 + 1] = { kind = "move", user = user, target = target, move = S3.coloMove(st.hostData, moveInst.id),
-            special = special and (tonumber(def and def.power) or 0) > 0 or false }
+            special = special and (tonumber(def and def.power) or 0) > 0 or false, id = moveInst.id, targets = { target } }
+          st.lastMove3 = st.ev3[#st.ev3]
         end)
       end
       return origPerform(self, user, target, moveInst, isCalled, suppressAnimation, ...)
@@ -906,10 +974,19 @@ function BattleStyle.install(BattleState)
         if not st then return orig(self, ...) end
         -- COLOSSEUM: the whole screen is its 3D scene (src/battle/BattleStyle3D.lua)
         if st.ctx.family == "gc" then
-          if name == "draw" then return BattleStyle.scope(self, require("src.battle.BattleStyle3D").draw, self) end
+          -- (painted before the states draw: paintWindow above)
+          if name == "draw" then return nil end
+          -- the HOST's own surface, for the boxes it opens over the battle
           if name == "uiSize" then
-            local S3 = require("src.battle.BattleStyle3D")
-            return S3.SURFACE_W, S3.SURFACE_H
+            local fam = BattleStyle.familyOf(st.hostVersion)
+            if fam == "gba" then return 240, 160 end
+            if fam == "ds4" or fam == "ds5" then return 256, 192 end
+            return 160, 144
+          end
+          -- true colour: no zone may remap what a box over the battle inherits
+          if name == "sgbPalettes" then
+            local w, h = self:uiSize()
+            return { { colors = false, x = 0, y = 0, w = w, h = h } }
           end
           if name == "colorMode" or name == "touchpressed" then return false end
           return nil
@@ -936,6 +1013,32 @@ function BattleStyle.install(BattleState)
       Font.restoreState(hostFont)
       if not res[1] then error(res[2], 0) end
       return unpack(res, 2, table.maxn(res))
+    end
+  end
+
+  -- hold3d1 (user: the text and "Choose a POKeMON" ran ahead of the hits): with a Colosseum / XD screen the host's next step waits until
+  -- the move's attack, every target's hit and the falls have been shown. A line on screen is typed and read as always.
+  local origQueue = BattleState.updateQueue
+  if type(origQueue) == "function" then
+    function BattleState:updateQueue(...)
+      local st = self.battleStyle
+      local h = st and st.hold3
+      if h then
+        local S3 = require("src.battle.BattleStyle3D")
+        if self.current then h.said = true end
+        if not h.said then -- the "used" line comes first, as it always did: let the queue get to it
+          local soon = false
+          for i = 1, math.min(4, #(self.queue or {})) do if self.queue[i].text then soon = true break end end
+          if soon then return origQueue(self, ...) end
+          h.said = true
+        end
+        local holds, falls = S3.holds(st, h)
+        if not (st.ctx.family == "gc" and holds) then st.hold3 = nil
+        elseif falls and not (self.queue[1] and self.queue[1].ui) then return origQueue(self, ...) -- (only the falls are left: the "fainted!" lines go with them, a whole screen waits)
+        elseif not (self.current or self.waitingUI or self.animPlaying or self.gen3AnimPlaying or self.gen4AnimPlaying or self.draining
+          or self.expFilling or (self.waitFrames or 0) > 0) then return true end
+      end
+      return origQueue(self, ...)
     end
   end
 

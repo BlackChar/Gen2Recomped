@@ -42,6 +42,9 @@ S.SCHEMA = {
   { section = "DISPLAY", id = "renderScale", label = "RENDER SCALE", preset = true,
     values = { 0.5, 0.6, 0.75, 0.85, 1.0, 1.25, 1.5, 2.0 },
     note = "Times the window (or the 3D RESOLUTION cap). Above 100% is supersampling." },
+  { section = "DISPLAY", id = "autoScale", label = "AUTO RENDER SCALE", values = { "auto", "off", "on" }, -- droid60 (render/gfx/GfxAuto60)
+    labels = { auto = "AUTO (PHONES ONLY)", off = "OFF", on = "ON" },
+    note = "Only when a place misses the frame rate cap for a second: the 3D picture gets a little smaller (6% steps, never under 70%) and grows back. Menus stay sharp and no effect is turned off." },
   { section = "DISPLAY", id = "upscale", label = "UPSCALE", preset = true, values = { "bilinear", "sharpen", "fsr", "nearest" },
     labels = { bilinear = "SMOOTH", sharpen = "SMOOTH + SHARPEN", fsr = "EDGE-ADAPTIVE (FSR1-STYLE)", nearest = "PIXELS" },
     note = "How a scene drawn below window size is enlarged. SHARPEN and EDGE-ADAPTIVE are hand-written filters, not AI." },
@@ -137,7 +140,7 @@ S.SCHEMA = {
     labels = { [0] = "OFF", [0.25] = "LOW", [0.5] = "HIGH" } },
 
   { section = "NEXT-GEN", id = "nextgen", label = "NEXT-GEN MODE", values = { false, true }, labels = ON_OFF,
-    note = "On by default on every platform (phones and the Switch start with cheaper settings of the same effects). Adds the effects below on top of the preset; each one can be turned off." }, -- ngdefault1
+    note = "On by default on every platform (phones and the Switch start with cheaper settings of the same effects; phones and tablets with 4 GB of memory start with it off). Adds the effects below on top of the preset; each one can be turned off." }, -- ngdefault1
   -- graphics round 9
   { section = "NEXT-GEN", id = "ngStyle", label = "NEXT-GEN STYLE", values = { "remaster", "enhanced" },
     labels = { remaster = "REMASTER (FAITHFUL)", enhanced = "ENHANCED (ROWS AS SET)" },
@@ -265,7 +268,7 @@ for i, e in ipairs(S.SCHEMA) do e.order = i; S.BY_ID[e.id] = e end
 
 S.PRESETS = {
   -- phone: the round-36 phone path (75% scale, half-size textures) minus a bit
-  low = { resolution = 720, renderScale = 0.75, upscale = "bilinear", fpsCap = 30,
+  low = { resolution = 720, renderScale = 0.75, upscale = "bilinear", fpsCap = 60, -- droid60: was 30 (USER 2026-12-29: 60 frames on Android with next-gen on)
     texQuality = "half", filter = "bilinear", anisotropy = 1, mipmaps = true,
     msaa = 0, shadows = "off", shadowRes = 512, cascades = 1, drawDistance = 0.6, lod = 300, particles = 0.5,
     roomLights = true, fog = true, lightAnim = true, previewAa = 0,
@@ -321,6 +324,7 @@ S.REMASTER = {
   ngReliefBoost = 1.0, ngSurfDepth = 0.5, ngParallax = "parallax", ngSsao = "low",
   ngProbe = "low", ngCharShade = true, ngStageDetail = false,
 }
+S.PERSONAL_DEFAULTS.autoScale = "auto" -- droid60: AUTO RENDER SCALE (phones / the Switch only)
 S.PERSONAL_DEFAULTS.heatShimmer = true -- weather2: the HEAT SHIMMER row (on)
 
 -- pbr round 1: with SURFACE RELIEF MODEL = DEPTH + PER-PIXEL LIGHT (GfxPbr1 sets the depth per material
@@ -345,12 +349,19 @@ end
 S.PHONE_NG = { ngSsao = "low", ngSsr = "low", ngAa = "fxaa", ngPomSteps = 8, ngProbe = "low", ngParallax = "parallax",
   ngShadows = "characters", ngPcss = false, ngMotion = false, ngWaterLook = "fresnel" }
 function S.isLowPlatform(os_) return S.isPhone(os_) or os_ == "NX" end
+-- lowmem1: a phone / tablet with 4 GB or less (src/core/LowMem) starts with NEXT-GEN MODE off, asked for by the user for
+-- exactly such a tablet. A file from before moves to OFF once (d.light4 marks it): turned on again there, it stays on.
+function S.isLight(os_)
+  local ok, v = pcall(function() return S.isPhone(os_) and require("src.core.LowMem").small() end)
+  return ok and v == true
+end
 -- the personal defaults for a platform (desktop: PERSONAL_DEFAULTS; phones / the Switch: + PHONE_NG)
 function S.personalDefaults(os_)
   if not S.isLowPlatform(os_) then return S.PERSONAL_DEFAULTS end
   local t = {}
   for k, v in pairs(S.PERSONAL_DEFAULTS) do t[k] = v end
   for k, v in pairs(S.PHONE_NG) do t[k] = v end
+  if S.isLight(os_) then t.nextgen = false end -- lowmem1
   return t
 end
 
@@ -381,6 +392,7 @@ function S.defaults(os_)
   local d = { version = S.VERSION, preset = S.defaultPreset(os_), custom = {} }
   for k, v in pairs(S.personalDefaults(os_)) do d[k] = v end -- ngdefault1: phones / the Switch: PHONE_NG
   for k, v in pairs(S.PRESETS[d.preset]) do d.custom[k] = v end
+  if S.isLight(os_) then d.light4 = true end -- lowmem1
   return d
 end
 
@@ -402,6 +414,7 @@ function S.normalize(doc, os_)
     end
   end
   S.migrate(doc, d, os_) -- ngdefault1
+  if d.light4 and doc.light4 ~= true then d.nextgen = false end -- lowmem1: once
   return d
 end
 
@@ -578,6 +591,14 @@ function S.save()
   local f = S.fs()
   if not (f and f.write and current) then return false end
   return (pcall(f.write, S.PATH, S.encode(current)))
+end
+
+-- optreset1: every graphics setting back to this device's defaults (the same table: callers hold it)
+function S.resetAll()
+  local doc = S.load()
+  for k in pairs(doc) do doc[k] = nil end
+  for k, v in pairs(S.normalize(nil, osName())) do doc[k] = v end
+  return doc
 end
 
 function S.doc() return S.load() end

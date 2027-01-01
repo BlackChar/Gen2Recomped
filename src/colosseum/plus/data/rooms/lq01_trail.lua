@@ -131,7 +131,7 @@ return {
   },
   legendHide = { { id = "spring_walk", when = { flag = "lq01.spring_walk" } } }, -- legends r4: the slab hidden under the sheet
   doors = {
-    { id = "trail_out", x = 0, y = 0, z = 228, r = 12, to = { room = "D2_out", entry = 1, at = { -70, 80, 90 } } },
+    { id = "trail_out", x = 0, y = 0, z = 228, r = 12, to = { room = "D2_out", entry = 1, at = { -66, 25, 90 } } },
     { id = "to_hollow", x = 90, y = 0, z = -290, r = 12, to = { room = "plus:lq01_ice1", entry = 1 } },
   },
   zones = { { id = "trail_wild", x = 60, y = 0, z = 120, w = 80, d = 140, h = 40, table = "dex_areas.mtb_trails_day", rate = 0.03 } },
@@ -244,6 +244,6 @@ return {
     { id = "tr_crates", piece = "cipher_lab.metal_crates", x = -100, y = 0, z = -240, f = 10 },
   },
   finds = {
-    { id = "trail_f1", x = -132, z = 188, item = 24, n = 1, hidden = true },   -- REVIVE (the disc item row 24), hidden by the pines -- polishD
+    { id = "lq01_trail_f1", x = -132, z = 188, item = 24, n = 1, hidden = true },   -- REVIVE (the disc item row 24), hidden by the pines -- polishD
   },
 }

@@ -129,6 +129,7 @@ function Game:load()
   pcall(function() require("src.core.DiscordPresence").init(self) end)
   BootTrace.mark("Game.load: DiscordPresence complete")
   pcall(function() require("src.online.discord.Discord").installGame(self) end) -- discord1: LINK > DISCORD, Social SDK
+  pcall(function() require("src.achievements.Gen15").installGame(self) end) -- ach1: achievements (src/achievements)
   -- The online screens' platform gate (src/ui/online/OnlineGate.lua): a
   -- device that cannot go online says so when LINK / a world / the GTS
   -- opens, the Switch asks about homebrew risk once, Windows gets a one-time
@@ -808,6 +809,18 @@ function Game.wantsThisSurface(state)
   return w == uw and h == uh
 end
 
+-- The visible state that paints the WHOLE WINDOW as one picture instead of
+-- drawing on the UI surface (BattleState:paintsWindow: BATTLE UI = COLOSSEUM /
+-- XD), or nil -- every other frame of every game.  -- battleui1
+function Game.windowSceneInStack(stack, from)
+  local states = stack and stack.states or {}
+  for i = #states, math.max(1, from or 1), -1 do
+    local state = states[i]
+    if state and state.paintsWindow and state:paintsWindow() then return state end
+  end
+  return nil
+end
+
 function Game.nativeSurfaceInStack(stack)
   for i = #(stack and stack.states or {}), 1, -1 do
     local state = stack.states[i]
@@ -1159,7 +1172,11 @@ function Game:_draw()
   -- menu to its top right, and the whole UI steps down with the zoom.
   Renderer.uiCentered = not Game.dynamicUI(self.save)
   Renderer.uiAnchorHold = Game.uiAnchorsHeldInStack(self.stack)
-  Renderer:beginFrame(worldBelow)
+  -- a state that paints the whole window itself (a battle in Colosseum's or
+  -- XD's battle screen) leaves the UI canvas clear under it: Renderer.sceneBack
+  local scene = Game.windowSceneInStack(self.stack, drawFrom)
+  Renderer:beginFrame(worldBelow or scene ~= nil)
+  if scene then scene:paintWindow() end
   -- SINGLE-SCREEN DS PLAY: an opaque DS screen at the bottom of what is
   -- drawn (a menu, the bag, the box -- no world pass under it) is drawn with
   -- everything over it at the window's scale, letters smoothed, rather than
@@ -1486,7 +1503,13 @@ function Game:keypressed(key)
     -- QUICK SAVE ONLY FROM FREE ROAM.  Mid-battle (or under any menu or
     -- cutscene) the save table is half way through a change, and a frozen
     -- battle is exactly when a player mashes keys.
-    if self.overworld and self.stack:top() == self.overworld then
+    -- coordfix hofstuck: ...and a cutscene between two text boxes has the
+    -- overworld on top as well. Saved there, its flags are set and the rest of it
+    -- never comes back (the champion beaten, the Hall of Fame never held).
+    local ow = self.overworld
+    if ow and self.stack:top() == ow and not ow.transitioning
+       and not (ow.runner and ow.runner.isRunning and ow.runner:isRunning())
+       and #(ow.scriptMoves or {}) == 0 and not (ow.pendingScripts and ow.pendingScripts[1]) then
       self:writeSave()
     end
     return

@@ -218,14 +218,24 @@ function M.build(f, def)
   local h = def.wallH or G.WALL_H[def.kind or "hall"] or 34
   local P = def.perim or G.PERIM -- interiors1: a dressed interior's thin walls (drawn only; the collision keeps PERIM)
   local wb = { wall = bufs.wall, band = bufs.band, trim = bufs.trim }
-  M.box(wb, S, x0 - P, z0 - P, x1 + P, z0, 0, h)
+  local open = def.openWalls == true -- im1: the room's four outer walls are a hall model of its own (assets/catalog/im1.lua); the collision keeps them
+  if not open then M.box(wb, S, x0 - P, z0 - P, x1 + P, z0, 0, h) end
   local so = G.south(def)
   if so then
     -- round 9: the game's interiors - a LOW cut south wall (the camera side), open doorways, a porch floor
-    for _, pc in ipairs((G.southPieces(def, so))) do M.box({ wall = bufs.wall, trim = bufs.trim }, { wall = S.wall, trim = S.trim or S.wall }, pc[1], z1, pc[2], z1 + P, 0, so.h) end
+    for _, pc in ipairs(open and {} or (G.southPieces(def, so))) do M.box({ wall = bufs.wall, trim = bufs.trim }, { wall = S.wall, trim = S.trim or S.wall }, pc[1], z1, pc[2], z1 + P, 0, so.h) end
     for _, g in ipairs(so.gaps) do
       -- the porch runs into the dark (as the disc's doorways do): four strips, each darker
       local n = 4
+      if so.up then -- cpmap6: a way UP (polish/RoomLook6 `up`): four treads rising toward the light, a pale edge on each (they read as steps down before)
+        n = 0
+        for k = 0, 3 do
+          local za, zb, y, v = z1 + so.porch * k / 4, z1 + so.porch * (k + 1) / 4, 1.1 * (k + 1), 150 + 30 * k
+          M.face(bufs.floor, { g[1], y, za }, { 1, 0, 0 }, { 0, 0, 1 }, g[2] - g[1], zb - za, sf.tile, sf.tile / math.max(0.05, sf.aspect), sf.rect, { 0, 1, 0 }, { v, v, math.floor(v * 0.94) })
+          M.face(bufs.floor, { g[1], y + 0.08, za }, { 1, 0, 0 }, { 0, 0, 1 }, g[2] - g[1], 1.2, sf.tile, sf.tile / math.max(0.05, sf.aspect), sf.rect, { 0, 1, 0 }, { 255, 250, 226 })
+          M.face(bufs.floor, { g[1], y + 0.06, zb - 1.4 }, { 1, 0, 0 }, { 0, 0, 1 }, g[2] - g[1], 1.4, sf.tile, sf.tile / math.max(0.05, sf.aspect), sf.rect, { 0, 1, 0 }, { 84, 80, 74 })
+        end
+      end
       for k = 0, n - 1 do
         local v = math.floor(236 * (1 - k / n) ^ 1.6)
         M.face(bufs.floor, { g[1], 0, z1 + so.porch * k / n }, { 1, 0, 0 }, { 0, 0, 1 }, g[2] - g[1], so.porch / n, sf.tile, sf.tile / math.max(0.05, sf.aspect), sf.rect, { 0, 1, 0 }, { v, v, v })
@@ -234,8 +244,10 @@ function M.build(f, def)
   else
     M.box(wb, S, x0 - P, z1, x1 + P, z1 + P, 0, def.southH or h) -- polish7: a lower camera-side wall (HmGround `southH`)
   end
-  M.box(wb, S, x0 - P, z0, x0, z1, 0, h)
-  M.box(wb, S, x1, z0, x1 + P, z1, 0, h)
+  if not open then
+    M.box(wb, S, x0 - P, z0, x0, z1, 0, h)
+    M.box(wb, S, x1, z0, x1 + P, z1, 0, h)
+  end
   for _, w in ipairs(require("src.colosseum.plus.polish.PolishEdge").drawWalls(def, true)) do M.box(wb, S, w[1], w[2], w[3], w[4], 0, w[5] or h) end -- polish8: drawn through the camera cut (polish/PolishEdge.drawWalls; zfight1: set apart there)
   -- round 9 (verticality): RAMPS drawn as flights of STAIRS (one step per ~8 u; the collision is the smooth ramp)
   for _, r in ipairs(def.ramps or {}) do
@@ -273,11 +285,12 @@ function M.mesh(f, parts)
   local Cmdl = require("src.colosseum.CmdlFormat")
   local meshes = {}
   for _, p in ipairs(parts) do
-    meshes[#meshes + 1] = { verts = p.verts, diffuse = { 255, 255, 255, 255 }, renderMode = 4, cull = 0, texture = { name = p.tex, wrapS = 0, wrapT = 0 } }
+    meshes[#meshes + 1] = { verts = p.verts, diffuse = { 255, 255, 255, 255 }, renderMode = 4, cull = p.cull or 0, --[[ cptc1: polish/OneSide1 ]] texture = { name = p.tex, wrapS = p.wrap or 0, wrapT = p.wrap or 0 } } -- cpfloor1: p.wrap = 1 (repeat) on a ground sheet (polish/FloorTex1)
     if p.translucent then meshes[#meshes].translucent = true end -- polish2: soft-edged ground patches / foam (vertex alpha)
   end
   local bytes = Cmdl.build({ meshes = meshes }, function(t) return t and t.name or nil end)
   local cm, err = require("src.colosseum.render.CmdlMesh").fromBytes(bytes, f.texCache)
+  if cm then cm._tc1bytes = bytes end -- cptc1: polish/CutAway1 makes its ray grid from these once, when first asked, and drops them
   if cm then pcall(function() require("src.colosseum.plus.zfight.ZBias").apply(cm, parts) end) end -- zfight1: layer ranks: a layer lying ON another wins its depth tie (plus/zfight/ZBias)
   return cm, err
 end

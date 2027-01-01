@@ -130,12 +130,43 @@ function M.entryPoint(o, px, pz, facing)
 end
 
 -- ---- run time --------------------------------------------------------------------------------------
+-- droid606: this runs every frame (road R4: 232 obstacles). FAST606: the list of last time is handed out again while every row still
+-- says what the obstacles say (nobody writes to it); a pool too far away for walking into it is passed over by its bounding box
+M.FAST606 = true
+local defs606 = setmetatable({}, { __mode = "k" })
 local function waterDefs(st)
+  if M.FAST606 and st then -- droid606
+    local old, n, same = defs606[st], 0, true
+    if old then
+      for _, o in ipairs(st.list or {}) do
+        if o.kind == "water" or o.kind == "deep" then
+          n = n + 1
+          local w = old[n]
+          if not (w and w.o == o and w.kind == o.kind and w.x == o.x and w.z == o.z and w.def == o.def and w.r == (o.def.r or 24)) then same = false; break end
+        end
+      end
+      if same and old[n + 1] == nil then return old end
+    end
+  end
   local out = {}
   for _, o in ipairs(st and st.list or {}) do if o.kind == "water" or o.kind == "deep" then out[#out + 1] = { kind = o.kind, x = o.x, z = o.z, r = o.def.r or 24, def = o.def, o = o } end end
+  if M.FAST606 and st then defs606[st] = out end -- droid606
   return out
 end
 M.waterDefs = waterDefs
+-- droid606: is (x, z) certainly further than `reach` from this pool's water? (its outline's box; a plain pool: its circle)
+local box606 = setmetatable({}, { __mode = "k" })
+function M.farFrom(w, x, z, reach)
+  local P = w.def and w.def.poly
+  if not P then local r = (w.r or 24) + reach; return (x - w.x) ^ 2 + (z - w.z) ^ 2 > r * r end
+  local b = box606[P]
+  if not (b and b[5] == #P) then
+    b = { math.huge, math.huge, -math.huge, -math.huge, #P }
+    for i = 1, #P do local q = P[i]; b[1], b[2], b[3], b[4] = math.min(b[1], q[1]), math.min(b[2], q[2]), math.max(b[3], q[1]), math.max(b[4], q[2]) end
+    box606[P] = b
+  end
+  return x < b[1] - reach or x > b[3] + reach or z < b[2] - reach or z > b[4] + reach
+end
 
 -- the pools block on foot (one circle collider each, on the obstacle state's collision)
 -- (user feedback: Wes walked on the water's rim - the collider now covers the whole drawn pool and its rim;
@@ -160,8 +191,9 @@ function M.bump(session, f, st, dt)
   local moving = (f.speed or 0) > 0 or (M.lastBX and ((p.x - M.lastBX) ^ 2 + (p.z - M.lastBZ) ^ 2) > 0) or false
   M.lastBX, M.lastBZ = p.x, p.z
   local near
+  local reach606 = 2 + M.BLOCK_PAD + (p.radius or 4) -- droid606: (near = d < 1.5 below)
   for _, w in ipairs(waterDefs(st)) do
-    if w.kind == "water" then
+    if w.kind == "water" and not (M.FAST606 and M.farFrom(w, p.x, p.z, reach606)) then -- droid606
       local d = M.distTo(w, p.x, p.z) - M.BLOCK_PAD - (p.radius or 4)
       local bearing = math.deg(math.atan2(w.x - p.x, w.z - p.z))
       if w.def and w.def.poly then -- kyogre2: an outline pool: the water just ahead of Wes, not its centre
@@ -201,12 +233,19 @@ local function riderActor(f, member)
     local p = f.player
     local act = FA.new(m, nil, p.x, p.y - M.MON_SINK, p.z, p.facing or 0)
     act.info = d and d.pkx and d.pkx.models and d.pkx.models[archive]
+    -- ride2 (user: "azurill was playing the knockback animation"): its RESTING motion as its own table names it (motion 0). The
+    -- field's rule for people - the first clip of half a second or more - took a hit or a cry for the rest of some species
+    local rest = BA.motionClip(act.info, 0)
+    local clip = rest and FA.clip(m, rest)
+    if clip then act.clip, act.clipIx, act.frame, act.role = clip, rest, 0, "idle" end
     act.radius = 0
     act.hmSurf = true
     return act
   end)
   return ok and actor or nil
 end
+
+M.riderActor = riderActor -- ride2 (hm/Ride2: ROCK CLIMB rides the same model)
 
 -- start surfing from the shore toward pool o (after the prompt and the HM animation)
 function M.start(session, f, st, o, member)
@@ -215,6 +254,7 @@ function M.start(session, f, st, o, member)
   local p = f.player
   M.setBlocking(st, false)
   local x, z = M.entryPoint({ x = o.x, z = o.z, r = o.def.r or 24, def = o.def }, p.x, p.z, p.facing)
+  local from2 = { p.x, p.y, p.z } -- ride2: where he hops on from
   p.x, p.z = x, z
   local s = { f = f, rec = f.rec, st = st, session = session, member = member, pool = o, lastX = x, lastZ = z, zone = {} }
   s.actor = riderActor(f, member)
@@ -222,14 +262,15 @@ function M.start(session, f, st, o, member)
   -- Wes's seat: his drawn height rides the POKeMON (collision keeps the floor's y)
   local pl = p
   s.drawOrig = rawget(pl, "draw")
-  pl.draw = function(self, ...)
+  local okR, on2 = pcall(require("src.colosseum.plus.hm.Ride2").surfOn, s, from2) -- ride2: seated on its back, the POKeMON in the water
+  if not (okR and on2) then pl.draw = function(self, ...)
     local y = self.y
     self.y = y + M.RIDE_Y
     local fn = s.drawOrig or getmetatable(self).__index.draw
     local r = fn(self, ...)
     self.y = y
     return r
-  end
+  end end -- ride2
   M.state = s
   M.stats.surfs = M.stats.surfs + 1
   pcall(function() require("src.core.Logger").info("colosseum+ hm: SURF on (%s)", tostring(o.id)) end)
@@ -241,7 +282,8 @@ function M.stop(reason)
   if not s then return end
   local f = s.f
   if s.actor and f and f.npcs then for i = #f.npcs, 1, -1 do if f.npcs[i] == s.actor then table.remove(f.npcs, i) end end end
-  if f and f.player then f.player.draw = s.drawOrig end
+  if s.ride2 then pcall(require("src.colosseum.plus.hm.Ride2").surfOff, s) -- ride2: the hop off
+  elseif f and f.player then f.player.draw = s.drawOrig end
   if s.st and s.st.rec == (f and f.rec) then M.setBlocking(s.st, true) end
   M.state = nil
   M.stats.lands = M.stats.lands + 1
@@ -252,11 +294,12 @@ function M.surfing(f) local s = M.state; return s ~= nil and (f == nil or s.f ==
 
 -- per frame, after HmObstacles.update: the rider follows; landing; water encounters
 function M.update(session, f, st, dt)
+  pcall(require("src.colosseum.plus.hm.Ride2").tick, f, dt) -- ride2
   local s = M.state
   if s and (s.f ~= f or not f or s.rec ~= f.rec) then
     -- a room change ends the ride (a DIVE's room keeps nothing)
     if s.actor and s.f and s.f.npcs then for i = #s.f.npcs, 1, -1 do if s.f.npcs[i] == s.actor then table.remove(s.f.npcs, i) end end end
-    if s.f and s.f.player then s.f.player.draw = s.drawOrig end
+    if s.f and s.f.player then s.f.player.draw = s.drawOrig; pcall(require("src.colosseum.plus.hm.Ride2").freePartner, s.ride2); pcall(function() require("src.colosseum.plus.jump.JumpPose").clear(s.f.player) end) end -- ride2: + the pose
     M.state = nil
     s = nil
   end
@@ -279,11 +322,12 @@ function M.update(session, f, st, dt)
         s2.actor = mem and riderActor(f, mem) or nil
         if s2.actor then f.npcs[#f.npcs + 1] = s2.actor end
         s2.drawOrig = rawget(p, "draw")
-        p.draw = function(self, ...)
+        local okR, on2 = pcall(require("src.colosseum.plus.hm.Ride2").surfOn, s2, nil) -- ride2
+        if not (okR and on2) then p.draw = function(self, ...)
           local y = self.y; self.y = y + M.RIDE_Y
           local fn = s2.drawOrig or getmetatable(self).__index.draw
           local r = fn(self, ...); self.y = y; return r
-        end
+        end end -- ride2
         M.state = s2
       end
     end
@@ -299,7 +343,8 @@ function M.update(session, f, st, dt)
     s.actor.x, s.actor.z, s.actor.y = p.x, p.z, p.y - M.MON_SINK
     s.actor.facing = p.facing or s.actor.facing
     local moving = (p.x - s.lastX) ^ 2 + (p.z - s.lastZ) ^ 2 > 0.0004
-    pcall(function() s.actor:setRole(moving and "walk" or "idle") end)
+    local ok2, own2 = pcall(require("src.colosseum.plus.hm.Ride2").surfStep, s, dt, moving) -- ride2: it swims
+    if not (ok2 and own2) then pcall(function() s.actor:setRole(moving and "walk" or "idle") end) end
     pcall(s.actor.update, s.actor, dt)
   end
   -- landing: out of every pool

@@ -42,6 +42,8 @@ function M.prize(f, battleId, foeTrainer, foeLevels)
   for _, lv in ipairs(foeLevels or {}) do if lv > maxLv then maxLv = lv end end
   local kind = d.battleKind and d.battleKind[battleId]
   local k = kind and d.kinds and d.kinds[kind]
+  local SP = require("src.colosseum.plus.StoryPrize1") -- hoprize1: a Heart of Orre run pays its own style
+  if k and k.f25 == 0 then return SP.prize(kind, maxLv, 0, M.MULT), false end -- exprule2: flag 0x25 (the kind row's +0x09) clear = 0x8021E754 leaves at once: no prize (Mt. Battle's 100 battles)
   local bank = k and (k.f26 or 0) ~= 0 or false
   local factor
   if bank then factor = 4
@@ -54,7 +56,7 @@ function M.prize(f, battleId, foeTrainer, foeLevels)
     if st and st.trainers then per = st.trainers end
     factor = per <= 1 and 1 or 2
   end
-  return factor * maxLv * pay * M.MULT, bank
+  return SP.prize(kind, maxLv, factor * maxLv * pay * M.MULT, M.MULT), bank
 end
 
 local function flags(f) return f.scripts and f.scripts.flags or f.flags end
@@ -64,6 +66,15 @@ function M.pay(app)
   local f = app.f
   if not f then return end
   M.stats.battles = M.stats.battles + 1
+  local function line(n) -- goes before the battle's closing "finish"
+    local q = app.queue
+    local at = #q + 1
+    for i = #q, 1, -1 do if q[i].t == "finish" then at = i; break end end
+    table.insert(q, at, { t = "msg", id = M.TEXT_GOT, vars = { [M.CODE.PLAYER] = "WES", [M.CODE.MONEY] = tostring(n) } })
+  end
+  -- prizeline1 (user: "some trainers give me no money"): HEART OF ORRE's own trainers are paid by PlusBattle.finish, without a word
+  local sp = app.plusSpec
+  if sp and sp.kind == "trainer" then if (sp.prize or 0) > 0 then M.stats.lastPrize = sp.prize; line(sp.prize) end return end
   local levels = {}
   local side = app.b and app.b.sides and app.b.sides[2]
   for _, m in ipairs(side and side.party or {}) do levels[#levels + 1] = m.level or 0 end
@@ -80,11 +91,7 @@ function M.pay(app)
   if shop and shop.st then shop.st.money = (shop.st.money or 0) + prize; pcall(shop.save, shop) end
   M.stats.paid = M.stats.paid + 1
   M.stats.total = M.stats.total + prize
-  -- the line goes before the battle's closing "finish"
-  local q = app.queue
-  local at = #q + 1
-  for i = #q, 1, -1 do if q[i].t == "finish" then at = i; break end end
-  table.insert(q, at, { t = "msg", id = M.TEXT_GOT, vars = { [M.CODE.PLAYER] = "WES", [M.CODE.MONEY] = tostring(prize) } })
+  line(prize)
 end
 
 function M.install(BA)

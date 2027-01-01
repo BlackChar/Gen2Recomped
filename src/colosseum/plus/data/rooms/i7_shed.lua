@@ -10,6 +10,8 @@
 local CONCRETE = { room = "M2_out", mat = 7, px = { 2, 436, 124, 124 }, tile = 40 }
 local IRON = { room = "M2_out", mat = 7, px = { 912, 562, 110, 80 }, tile = 24 }
 local WALL = { room = "M4_subway_B1", mat = 10, px = { 130, 386, 125, 125 }, tile = 40 }
+local PATCH = { room = "M2_out", mat = 7, px = { 912, 562, 110, 76 }, tile = 30 } -- im1: the outside's own plates
+local BEAM = { room = "M2_out", mat = 7, px = { 498, 626, 244, 60 }, tile = 40 }
 local BAND = { room = "D1_labo_B1", mat = 17, px = { 768, 640, 256, 64 }, tile = 60 }
 local DUST = { room = "D2_out", mat = 3, px = { 560, 10, 250, 400 }, tile = 40 }
 return {
@@ -22,10 +24,11 @@ return {
     seatProps = true, -- legends17: wide pieces seated on the terrain under their whole footprint (legends/LegendGround)
     kind = "hall", x0 = -150, z0 = -150, x1 = 150, z1 = 150,
     camCut = { h = 12, cope = "capb", capTex = WALL, capTint = { 92, 96, 104 } }, -- polishB r2: the cut walls' tops in the room's own wall picture shaded dark, as the disc's cut walls read (they were white band slabs: tables in the field camera) --
-    wallH = 80,
+    openWalls = true, -- im1 (user 2026-12-31: "make sure indoors of the buildings match the outdoor shapes and styles"): im1.shed_hall is the four walls: the outside's patched plates, beams and shuttered windows
+    wallH = 84,
     south = { h = 9, gaps = { { -16, 16 } }, porch = 28 },
     exitMark = true,
-    dress = { floor = CONCRETE, wall = WALL, band = { room = "D1_labo_B1", mat = 17, px = { 768, 640, 256, 64 }, tile = 60, h = 6 }, trim = BAND, plate = IRON },
+    dress = { floor = CONCRETE, wall = PATCH, band = { room = "M2_out", mat = 7, px = { 498, 626, 244, 60 }, tile = 40, h = 4 }, trim = BEAM, plate = IRON },
     walls = {
       -- the PIT ROAD's kerbs (north-east): the handcar is reached only along the rails, past the crate
       { 30, -150, 40, -66, 10 }, { 84, -150, 94, -66, 10 },
@@ -42,17 +45,13 @@ return {
         { pts = { { -150, -25 }, { -30, -25 } }, w = 30, lift = 0.5, s = "ballast", tint = { 110, 100, 94 } },
       },
       hall = {
-        pilasters = { every = 60, w = 14, d = 6, s = "trim", base = { h = 8, d = 2, s = "trim" }, cap = { h = 5, d = 3, s = "band" } },
-        ledges = { { y = 48, h = 4, d = 3, s = "band" } },
-        cornice = { h = 6, d = 5, s = "trim" },
-        skirting = { h = 6, d = 1.5, s = "trim" },
         floor = { ao = { w = 18, a = 0.55 } },
-        rim = { w = 100, s = "trim", face = "wall", tint = { 140, 132, 126 } },
         apron = { depth = 140, s = "floor", tint = { 110, 104, 100 } },
       },
     },
   },
   look = {
+    cam = { dist = 215, pitch = 0.70 }, -- im1: the walls are in the picture
     decals = { -- l11gen: ground wear (legends/LegendLife)
       { 91, 59, 11, 9, 251, kind = "oil", c = { 24, 22, 22 }, a = 0.28 },
       { 93, 67, 16, 12, 343, kind = "blot", c = { 60, 40, 26 }, a = 0.39 },
@@ -83,7 +82,7 @@ return {
       { -90, -25, 14, 60, -90, kind = "ruts", c = { 70, 50, 34 }, a = 0.5 } },
     pools = { { 104, -116, 26, c = { 1.0, 0.8, 0.5 }, a = 0.30 }, { -60, -144, 30, c = { 0.75, 0.9, 1.0 }, a = 0.30 }, { 62, -110, 34, c = { 1.00, 0.78, 0.48 }, a = 0.22 }, { -90, 70, 34, c = { 0.95, 0.78, 0.52 }, a = 0.22 }, { 90, 70, 34, c = { 0.95, 0.78, 0.52 }, a = 0.22 } }, -- l11gen: lamp light on the ground
     dust = { rate = 9, x0 = -150, z0 = -150, x1 = 150, z1 = 150, h = 26, c = { 1.0, 0.85, 0.6 }, a = 0.38, wind = 2 }, -- l11gen: motes in the air
-    rails = { { 62, -150, 62, -60 }, { -150, -25, -30, -25 } },
+    rails = { { 62, -150, 62, -30 }, { -150, -25, -10, -25 } }, -- cprail1: to the last sleeper (were -60 / -30)
     railTex = IRON,
     glows = {
       { 62, 40, -110, 9, c = { 1.0, 0.8, 0.5 }, a = 0.45 },
@@ -107,6 +106,7 @@ return {
     { id = "sq40_valve", x = -110, y = 0, z = 50, w = 18, d = 12, script = "sq40.part2", when = { flag = "i7.asked" } },
   },
   props = {
+    { id = "im1_walls", piece = "im1.shed_hall", x = 0, y = 0, z = 0, f = 0, scale = 1, solid = false },
     { id = "l11_1", piece = "cipher_lab.floor_clamp", x = -138, y = 0, z = -1, f = 144, scale = 0.89, solid = false }, -- l11gen
     { id = "l11_2", piece = "under.metal_box", x = -138, y = 0, z = -43, f = 146, scale = 0.74, solid = false }, -- l11gen
     { id = "l11_3", piece = "under.metal_box", x = -116, y = 0, z = -2, f = 305, scale = 0.91, solid = false }, -- l11gen

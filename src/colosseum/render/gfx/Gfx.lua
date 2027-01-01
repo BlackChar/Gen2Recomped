@@ -40,6 +40,8 @@
 local GS = require("src.colosseum.GfxSettings")
 local GM = require("src.colosseum.render.gfx.GfxMath")
 local Sh = require("src.colosseum.render.gfx.GfxShaders")
+local Plain606 = require("src.colosseum.render.gfx.GfxPlain606") -- droid606: the scene shader without what a plain model never uses
+local Send607 = require("src.colosseum.render.gfx.GfxSend607") -- droid607: a frame's values, worked out once for all its shaders
 
 local Gfx = {}
 Gfx.frame = nil -- the frame being drawn (bind .. finish)
@@ -110,7 +112,10 @@ function Gfx._drawDepth() return drawDepth end -- gfxperf2 (tests)
 -- just drops it) and at the frame's finish. Gfx.LAZY_MRT = false = the old switch-back after every model draw.
 Gfx.LAZY_MRT = true
 local mrtPend, mrtDepth, mrtHooked, mrtRealSet = nil, 0, false, nil
+local D60 = require("src.colosseum.render.gfx.GfxDroid60") -- droid60: the same picture for less work (each saving has its own switch)
+Gfx.D60 = D60
 local function mrtResolve() -- gfxperf3: the scene-only set back (what the old code bound right after the model draw)
+  if D60.shPend then D60.resolveShader() end -- droid60: and the default shader
   local s = mrtPend
   if s then
     mrtPend = nil
@@ -133,7 +138,8 @@ local function mrtHook(sceneCanvas) -- gfxperf3: once, at the first lazy model d
     if type(o) == "function" then G[nm] = function(...) if mrtPend then mrtResolve() end return o(...) end end
   end
   local oSet = G.setCanvas
-  G.setCanvas = function(...) mrtPend = nil; return oSet(...) end
+  G.setCanvas = function(...) if D60.shPend and mrtDepth == 0 then D60.resolveShader() end mrtPend = nil; return oSet(...) end -- droid60: + the shader
+  D60.hookShader() -- droid60
   pcall(function() -- Canvas:renderTo binds in C: the model set must not be what it restores to
     local mt = getmetatable(sceneCanvas)
     local idx = mt and mt.__index
@@ -147,16 +153,19 @@ Gfx._mrtHook = mrtHook -- gfxperf3 (tests)
 local effCache
 Gfx.override = nil -- { id = value } on top of the settings (measuring harnesses)
 Gfx.HI_CAP = require("src.colosseum.render.gfx.GfxTone").HI_CAP -- round 4: the soft cap on a pixel's summed highlights
-function Gfx.eff()
-  if not effCache then
-    effCache = GS.eff()
+local Build4 = require("src.colosseum.render.gfx.GfxBuild4") -- hitch1: shaders built by the driver's own threads; a changed row waits for its shaders
+local function freshEff() -- hitch1: (was Gfx.eff's body)
+    local effCache = GS.eff() -- hitch1: (its own, not the kept one above)
     for k, v in pairs(Gfx.override or {}) do effCache[k] = v end
     pcall(function() -- tex r7: limited to what this GPU / driver has (GfxCaps7: shadow size, MSAA, render size, NEXT-GEN, depth write)
       local C7 = require("src.colosseum.render.gfx.GfxCaps7")
       local out, ch = C7.clamp(effCache, C7.probe(), love.graphics.getDimensions())
       if #ch > 0 then effCache = out; Gfx.capped = table.concat(ch, ",") end
     end)
-  end
+    return effCache
+end
+function Gfx.eff()
+  if not effCache then effCache = freshEff() end -- hitch1: freshEff
   return effCache
 end
 GS.onChange(function(id) Gfx.changed(id) end)
@@ -212,6 +221,11 @@ end
 
 -- ---- settings changed ----------------------------------------------------------------------
 function Gfx.changed(id)
+  if id ~= "vsync" and Build4.HOLD and effCache and not Gfx.disabled then local ok4, later = pcall(Build4.changed, id, effCache, freshEff()); if ok4 and later then return end end -- hitch1: the old settings, whole, until the new ones' shaders are there
+  return Gfx.apply4(id)
+end
+function Gfx.apply4(id) -- hitch1: (was Gfx.changed's body)
+  Plain606.changed() -- droid606
   effCache = nil
   local eff = Gfx.eff()
   if id == nil or id == "vsync" then Gfx.applyVsync(eff) end
@@ -231,6 +245,49 @@ function Gfx.applyVsync(eff)
   pcall(love.window.setVSync, v)
 end
 
+local A60 = require("src.colosseum.render.gfx.GfxAuto60") -- droid60
+local R60 = require("src.colosseum.render.gfx.GfxRec60") -- droid60
+-- droid60: once per screen frame (Gfx.capFrame): the automatic scale's evidence, the recorder's row
+function Gfx.tick60(dt)
+  local eff, s = Gfx.eff(), Gfx.stats
+  local drew = s.frames ~= Gfx._seen60 -- a 3D picture was drawn this frame
+  Gfx._seen60 = s.frames
+  local last = s.last
+  if drew and last then
+    A60.room(last.roomName)
+    A60.frame(dt, eff, Gfx.caps().phone or GS.isLowPlatform(love.system.getOS()), Gfx._lines60)
+  elseif not A60.wanted(eff, Gfx.caps().phone) then A60.k = 1 end
+  if R60.messageT then R60.messageT = R60.messageT - dt; if R60.messageT <= 0 then R60.messageT, R60.message = nil, nil end end
+  if not R60.active() then return end
+  local gs = love.graphics.getStats()
+  local f = Gfx._f60 or {}; Gfx._f60 = f
+  f.room, f.kind = drew and last and (tostring(last.kind) .. " " .. tostring(last.roomName or "")) or "menu / loading", nil
+  f.upd, f.drw = Gfx._upd60, Gfx._drw60
+  f.shadow, f.spot, f.post = drew and s.shadowMs or 0, drew and last and last.spot and s.spotMs or 0, drew and s.postMs or 0
+  local Sf = package.loaded["src.colosseum.render.gfx.GfxSurface"]
+  f.build = drew and Sf and Sf.buildMs or 0
+  f.calls, f.canv, f.shsw = Gfx._calls60 or gs.drawcalls, Gfx._canv60 or gs.canvasswitches, Gfx._shsw60 or gs.shaderswitches
+  f.scale, f.lua, f.tex, f.shaders = Gfx.scale, collectgarbage("count") / 1024, gs.texturememory / 1048576, s.compiled60 or 0
+  if last then f.w, f.h = last.w, last.h; R60.state.info.size = R60.state.info.size or (last.w .. "x" .. last.h) end
+  if R60.frame(dt, f) then R60.finish() end
+end
+function Gfx.startRecord()
+  local eff = Gfx.eff()
+  local nm, ver, vend, dev = love.graphics.getRendererInfo()
+  local w, h = love.graphics.getDimensions()
+  local _, _, fl = love.window.getMode()
+  local set = {}
+  for _, e in ipairs(GS.SCHEMA) do local v = eff[e.id]; if v ~= nil then set[#set + 1] = e.id .. "=" .. tostring(v) end end
+  local a, b, c = love.getVersion()
+  R60.start({ gpu = tostring(vend) .. " " .. tostring(dev), driver = tostring(nm) .. " " .. tostring(ver), os = love.system.getOS(),
+    engine = ("LOVE %d.%d.%d, JIT %s"):format(a, b, c, tostring(jit and jit.status and (jit.status()))), cpu = love.system.getProcessorCount() .. " threads",
+    screen = ("%dx%d, %s Hz"):format(w, h, tostring(fl and fl.refreshrate)), cap = eff.fpsCap, auto = A60.wanted(eff, Gfx.caps().phone),
+    game = Gfx.host and Gfx.host.xd and "xd" or "colosseum", settings = table.concat(set, " ") })
+end
+-- the REC button / F8 / the options row: starts a run, or ends the running one early
+function Gfx.toggleRecord()
+  if R60.active() then R60.finish() else Gfx.startRecord() end
+end
 -- the render scale for the field / battle canvases: every screen sizes its
 -- scene canvas as view * SCALES[scaleIx]; the entries are set in place
 function Gfx.applyScales(vh)
@@ -240,6 +297,8 @@ function Gfx.applyScales(vh)
     vh = ok and h or 720
   end
   local _, _, s = GS.renderSize(eff, 100, vh)
+  Gfx._lines60 = vh * s -- droid60: the 3D picture's height before the automatic step
+  s = s * A60.k -- droid60: AUTO RENDER SCALE (1 unless it acts)
   if Gfx.disabled then s = nil end
   for _, name in ipairs({ "src.colosseum.field.Field", "src.colosseum.ui.Viewer" }) do
     local m = package.loaded[name]
@@ -281,6 +340,7 @@ Gfx.SLOW_COMPILE_MS = 250 -- ngdefault2: one scene variant compiling this long m
 Gfx.compileMs = {} -- ngdefault2: key -> ms of each variant compile (harnesses)
 local function compile(src, name)
   src = require("src.render.ClipSpaceCompat").shader(src)
+  if Gfx.grab4 then Gfx.grab4.src = src; return nil end -- hitch1: (GfxBuild4 only wants the finished text)
   local t0 = now() -- ngdefault2
   local ok, made = pcall(love.graphics.newShader, src)
   local ms = (now() - t0) * 1000 -- ngdefault2
@@ -294,7 +354,8 @@ function Gfx.variantOpts(mrt, st)
   local eff = (st and st.eff) or Gfx.eff()
   -- round 3: the material colour rules, PCSS (software comparisons), motion vectors
   local pcss = st and st.pcss or false
-  return { mrt = mrt and true or false, hwPcf = (Gfx.hwPcf() and not pcss) and true or false, nlocal = c.phone and 4 or 8,
+  return { cons = (mrt and st and st.surf and st.surf.pomz and require("src.colosseum.render.gfx.GfxScene64").consOn()) and true or false, -- droid604: hidden pixels thrown out before the shader
+    mrt = mrt and true or false, hwPcf = (Gfx.hwPcf() and not pcss) and true or false, nlocal = c.phone and 4 or 8,
     rules = (eff.matColours == "game" and not Gfx.disabled) and true or false, pcss = pcss and true or false,
     motion = (mrt and st and st.vel) and true or false,
     -- round 5: the material AO target (AO MIX = MIN: combined with SSAO in the composite)
@@ -305,13 +366,36 @@ end
 local function variantKey(bucket, o) -- ngdefault2: (was inline in Gfx.variant)
   return tostring(bucket or "static") .. (o.mrt and "|m" or "|s") .. (o.hwPcf and "|h" or "|p")
     .. (o.rules and "|g" or "") .. (o.pcss and "|c" or "") .. (o.motion and "|v" or "") .. (o.aux and "|o" or "")
-    .. (o.pomz and "|z" or "")
+    .. (o.pomz and (o.cons and "|zd" or "|z") or "") -- droid604: cons
+    .. (o.sig606 and ("#" .. o.sig606) or "") -- droid606: a plain variant's settings, written in as constants
+end
+local function warmKey0(mrt, st) -- droid607: (was Gfx.warmKey's body)
+  local o = Gfx.variantOpts(mrt, st)
+  return (o.mrt and "m" or "s") .. (o.hwPcf and "h" or "p") .. (o.rules and "g" or "") .. (o.pcss and "c" or "")
+    .. (o.motion and "v" or "") .. (o.aux and "o" or "") .. (o.pomz and (o.cons and "zd" or "z") or "") -- droid604: cons
+end
+local function plainOpts(bucket, mrt, st) -- droid606: the options + a plain bucket's settings (nil = this state has no plain variant)
+  local o = Gfx.variantOpts(mrt, st)
+  if not Plain606.IS[bucket] then
+    if st and st.ng then o.sig606, o.set606 = Plain606.fold607(st, warmKey0(mrt, st)) end -- droid607: the settings written into the full variants
+    return o
+  end
+  if not (mrt and st) then return nil end
+  local sig, set = Plain606.sig(st, warmKey0(mrt, st)) -- droid607: warmKey0 (was Gfx.warmKey)
+  if not sig then return nil end
+  o.sig606, o.set606 = sig, set
+  return o
 end
 -- ngdefault2: whether this variant was built already (compiled or failed)
-function Gfx.hasVariant(bucket, mrt, st) return variants[variantKey(bucket, Gfx.variantOpts(mrt, st))] ~= nil end
+function Gfx.hasVariant(bucket, mrt, st) local o = plainOpts(bucket, mrt, st); return o == nil or variants[variantKey(bucket, o)] ~= nil end -- droid606: plainOpts
+function Gfx.key4(bucket, mrt, st) local o = plainOpts(bucket, mrt, st); return o and not (o.cons and o.pomz) and variantKey(bucket, o) or nil end -- hitch1: the shader's name (nil = not one for GfxBuild4)
 function Gfx.variant(bucket, mrt, st)
-  local o = Gfx.variantOpts(mrt, st)
+  local o = plainOpts(bucket, mrt, st) -- droid606 (was Gfx.variantOpts)
+  if not o then return nil end -- droid606
   local key = variantKey(bucket, o) -- ngdefault2
+  local j4 = variants[key] == nil and not Gfx.grab4 and Build4.count() > 0 and Build4.finish(key) or nil -- hitch1: the driver is on it already
+  local plain606 = Plain606.IS[bucket] and bucket or nil -- droid606: the static source, its switches written in
+  if plain606 then bucket = nil end -- droid606
   local v = variants[key]
   if v == nil then
     local CM = require("src.colosseum.render.CmdlMesh")
@@ -342,11 +426,21 @@ function Gfx.variant(bucket, mrt, st)
       if okP1 and p5 then src = p5; Gfx.stats.pbr1Patch = p1st and p1st.core or "?" else err("pbr1 patch", p5) end
       if o.pomz then
         local z, nz = src:gsub("(\n%s*love_Canvases%[0%] = c;)", "%1\n    gl_FragDepth = clamp(gl_FragCoord.z + ngSurfDz, 0.0, 1.0);", 1)
-        if nz == 1 and src:find("float ngSurfDz", 1, true) then src = "#define NG_POMZ 1\n" .. z end
+        if nz == 1 and src:find("float ngSurfDz", 1, true) then
+          local z2, okPre = require("src.colosseum.render.gfx.GfxScene64").patchPre(z) -- droid604: hidden pixels given up first (PRE)
+          src = "#define NG_POMZ 1\n" .. (okPre and z2 or z) end
       end
     end
-    if not src then err("variant " .. key, why); v = false else v = compile(src, key) end
+    local full607 = o.sig606 and not plain606 and src or nil -- droid607
+    if src and (plain606 or o.sig606) then src = Plain606.fold(src, plain606 or "all", o.set606) end -- droid606; droid607: or "all" = the settings only
+    if not src then err("variant " .. key, why); v = false elseif o.cons and o.pomz then v = require("src.colosseum.render.gfx.GfxScene64").compile(src, key, compile) -- droid604
+    else v = compile(src, key) end
+    if v == false and full607 then v = compile(full607, key) end -- droid607: a driver that refuses the short one gets the shader as it was
+    if Gfx.grab4 then return nil end -- hitch1
     variants[key] = v
+    if j4 then Build4.free(j4) end -- hitch1
+    if plain606 and v then Plain606.shaders[v] = plain606 end -- droid606
+    Gfx.stats.compiled60 = (Gfx.stats.compiled60 or 0) + 1 -- droid60: (the recorder's "shader built")
   end
   return v or nil
 end
@@ -369,9 +463,9 @@ end
 -- count does not stall a later frame for 0.2 - 0.4 s (measured: one NG variant compiles in 190 - 430 ms)
 Gfx.warmed = {}
 function Gfx.warmKey(mrt, st)
-  local o = Gfx.variantOpts(mrt, st)
-  return (o.mrt and "m" or "s") .. (o.hwPcf and "h" or "p") .. (o.rules and "g" or "") .. (o.pcss and "c" or "")
-    .. (o.motion and "v" or "") .. (o.aux and "o" or "") .. (o.pomz and "z" or "")
+  local k = warmKey0(mrt, st) -- droid607
+  if st and st.ng and Plain606.fold607(st, k) then k = k .. "#" end -- droid607: the set with the settings written in is a set of its own
+  return k
 end
 function Gfx.prewarm(st)
   if not st or Gfx.disabled then return 0 end
@@ -379,6 +473,13 @@ function Gfx.prewarm(st)
   if eff.shaderWarm == false then return 0 end
   local key = Gfx.warmKey(st.mrt, st)
   if Gfx.warmed[key] then return 0 end
+  if st.ng and st.mrt and Plain606.FOLD607 and Plain606.usable() and next(Gfx.warmed) and key:sub(-1) ~= "#" then -- droid607: a row changed in the menu: what is on screen is built when drawn, the rest one a frame
+    local ok7, CS7 = pcall(require, "src.colosseum.render.CmdlSkin")
+    if not Gfx.hasVariant(nil, st.mrt, st) then Gfx.variant(nil, st.mrt, st); return 1 end
+    for _, b in ipairs(ok7 and CS7.BUCKETS or {}) do if not Gfx.hasVariant(b, st.mrt, st) then Gfx.variant(b, st.mrt, st); return 1 end end
+    Gfx.warmed[key] = true
+    return 0
+  end
   Gfx.warmed[key] = true
   if st.mrt and Gfx.stats.warmAheadKey and Gfx.stats.warmAheadKey ~= key then Gfx.stats.warmMiss = key end -- ngdefault2: the ahead-of-time set was not this frame's
   local t0 = now()
@@ -386,6 +487,7 @@ function Gfx.prewarm(st)
   local okC, CS = pcall(require, "src.colosseum.render.CmdlSkin")
   Gfx.variant(nil, st.mrt, st); n = n + 1
   for _, b in ipairs(okC and CS.BUCKETS or {}) do Gfx.variant(b, st.mrt, st); n = n + 1 end
+  for _, b in ipairs(Plain606.buckets(st)) do Gfx.variant(b, st.mrt, st); n = n + 1 end -- droid606
   Gfx.stats.warmMs = (now() - t0) * 1000
   Gfx.stats.warmed = (Gfx.stats.warmed or 0) + n
   return n
@@ -427,6 +529,7 @@ function Gfx.warmJobs(eff)
   for _, b in ipairs(okC and CS.BUCKETS or {}) do
     if not Gfx.hasVariant(b, st.mrt, st) then list[#list + 1] = { bucket = b, mrt = st.mrt, st = st, key = key } end
   end
+  for _, b in ipairs(Plain606.buckets(st)) do if not Gfx.hasVariant(b, st.mrt, st) then list[#list + 1] = { bucket = b, mrt = st.mrt, st = st, key = key } end end -- droid606
   if #list == 0 then Gfx.warmed[key] = true end
   return list, key
 end
@@ -441,6 +544,16 @@ function Gfx.warmTick(maxMs)
     Gfx.warmQ = q
   end
   local t0, n = now(), 0
+  if Build4.can() then -- hitch1: handed to the driver's threads, one a frame; Build4.pump takes them when they are done
+    local keep, sent, lone = {}, false, false
+    for _, j in ipairs(q.list) do
+      local r, new4
+      if not sent or Build4.flying(Gfx.key4(j.bucket, j.mrt, j.st) or "") or Gfx.hasVariant(j.bucket, j.mrt, j.st) then r, new4 = Build4.ahead(j.bucket, j.mrt, j.st) end
+      if r == "there" then n = n + 1 else keep[#keep + 1] = j end
+      if new4 then sent = true elseif r == nil and not sent then lone = true; break end
+    end
+    if not lone then q.list = keep; if #keep > 0 then return n, false end end
+  end
   while #q.list > 0 do
     local j = table.remove(q.list, 1)
     Gfx.variant(j.bucket, j.mrt, j.st)
@@ -489,8 +602,12 @@ function Gfx.frontWarm(host)
     Gfx._frontIdle = Gfx._frontIdle - 1 -- (set done: looked at again every 60 frames - a settings change)
     if Gfx._frontIdle > 0 then return end
   end
+  local t7 = now() -- droid607: between two long builds the title moves and answers for as long as one took (they came frame after frame)
+  if Gfx._frontRest and t7 < Gfx._frontRest then return end
   local _, done = Gfx.warmTick(Gfx.slowCompile() and 0 or 8)
   Gfx._frontIdle = done and 60 or nil
+  local d7 = now() - t7
+  Gfx._frontRest = d7 > 0.05 and now() + math.min(d7, 0.5) or nil -- droid607
 end
 
 -- round-1 names (tools / tests)
@@ -539,6 +656,11 @@ local function sendFrame(sh, st)
   if st.sent[sh] then return end
   st.sent[sh] = true
   st.roomSent[sh] = nil
+  if type(sh) == "userdata" then -- droid607: the frame's values are worked out once, a shader is sent those that changed (GfxSend607)
+    local ok7, e7 = pcall(Send607.frame, sh, st, Gfx._sendFrame)
+    if ok7 and e7 then return end
+    if not ok7 then err("send once", e7); Send607.held[sh] = nil end
+  end
   local ok, e = pcall(function()
     local eff = st.eff
     -- uniforms a variant does not use are optimised out (the single-target
@@ -629,6 +751,8 @@ local function sendFrame(sh, st)
   if not ok then err("send", e) end
 end
 
+Gfx._sendFrame = sendFrame -- droid606 (GfxPlain606.record reads the settings' switches off it)
+
 -- per draw: whether this draw is the room (its own lights) or a character
 local function sendDraw(sh, st)
   local v = st.drawRoom and 1 or 0
@@ -636,6 +760,7 @@ local function sendDraw(sh, st)
     st.roomSent[sh] = v
     if sh:hasUniform("ngRoomLit") then pcall(sh.send, sh, "ngRoomLit", v) end
   end
+  require("src.colosseum.render.gfx.GfxScene64").sendDraw(sh, st) -- droid604: PRE
   -- round 3: this draw's last-frame camera x model (motion vectors)
   if st.vel and sh:hasUniform("ngPrevVP") then
     local m = st.drawMotion
@@ -764,8 +889,10 @@ function Gfx._bind(owner, kind)
     st.depth = target("depth", w, h, { format = caps.depthFmt, readable = true, dpiscale = 1 })
     st.normal = target("normal", w, h, { dpiscale = 1 })
     if st.depth and st.normal then
+      if not D60.CLEARS then -- droid60: (cleared together with the other targets below)
       G.setCanvas(st.normal)
       G.clear(0.5, 0.5, 0, 1)
+      end
       G.setCanvas({ c, depthstencil = st.depth })
     else
       st.ng = false
@@ -777,7 +904,7 @@ function Gfx._bind(owner, kind)
   st.pcss = (st.ng and eff.ngPcss and Gfx.caps().depthTex) and true or false
   if st.mrt and eff.ngMotion and eff.ngAa == "taa" and Gfx.caps().hdr then
     st.vel = target("velocity", w, h, { format = "rgba16f", dpiscale = 1 })
-    if st.vel then
+    if st.vel and not D60.CLEARS then -- droid60
       G.setCanvas(st.vel)
       G.clear(0, 0, 0, 0)
       G.setCanvas({ c, depthstencil = st.depth })
@@ -789,11 +916,19 @@ function Gfx._bind(owner, kind)
   st.surf = Surf.frameState(st, eff, Gfx.caps())
   if st.mrt and st.surf.aoMin and eff.ngSsao ~= "off" and (Gfx.caps().mrtCount or 4) >= (st.vel and 4 or 3) then
     st.aux = target("aux", w, h, { dpiscale = 1 })
-    if st.aux then
+    if st.aux and not D60.CLEARS then -- droid60
       G.setCanvas(st.aux)
       G.clear(1, 1, 1, 1)
       G.setCanvas({ c, depthstencil = st.depth })
     end
+  end
+  if D60.CLEARS and st.normal then -- droid60: one set, one clear (2 - 3 render passes less on a tile GPU)
+    local set, cols = { st.normal }, { { 0.5, 0.5, 0, 1 } }
+    if st.vel then set[#set + 1] = st.vel; cols[#cols + 1] = { 0, 0, 0, 0 } end
+    if st.aux then set[#set + 1] = st.aux; cols[#cols + 1] = { 1, 1, 1, 1 } end
+    G.setCanvas(set)
+    G.clear(unpack(cols))
+    G.setCanvas({ c, depthstencil = st.depth })
   end
   local okSF, eSF = pcall(Surf.frameStart, st)
   if not okSF then err("surface maps", eSF) end
@@ -1004,6 +1139,7 @@ local function casters(owner, kind, out)
       and owner.scripts.cut:partnerShown() then add(owner.partner) end
   for _, a in pairs(owner.trainers or {}) do add(a) end
   for _, a in pairs(owner.actors or {}) do add(a) end
+  do local FW = package.loaded["src.colosseum.follow.Follow"]; if FW and FW.shadowCasters then pcall(FW.shadowCasters, owner, add) end end -- fgait3: the walking POKeMON (yours, other players') are no NPCs: they had no shadow
   do -- cptrees2: the ROAD's leaf-card trees (road decor, plus/foliage/FieldFoliage) cast too - only hero / mid ones (an impostor casts nothing); shadowCull trims them per cascade
     local RP = package.loaded["src.colosseum.plus.road.RoadPatch"]
     local rs = RP and RP.state
@@ -1169,7 +1305,7 @@ function Gfx._shadowPass(st)
       for _, a in ipairs(cl) do
         if not Gfx.lodSkip(a) and not (st.kind == "field" and Gfx.shadowCull(a, f, L, R, caps.phone)) then a:draw(avp, lv, opts) end -- gfxperf3: + caps.phone -- ngdefault2: + shadowCull (field actors: world x / y / z)
       end
-      if (st.kind == "field") and st.owner.props and st.owner.props.draw then st.owner.props:draw(avp, lv, opts) end
+      if (st.kind == "field") and st.owner.props and st.owner.props.draw and not (st.owner.room and st.owner.room.terrain) then st.owner.props:draw(avp, lv, opts) end -- under1: not on a + road (room.terrain): the hidden base room's big door is never drawn there, but its shadow lay on the land as a long dark slab
     end
     if SC then for k = #SC.cl, 1, -1 do SC.cl[k] = nil end end -- gfxperf2: the reused list holds no actor past the pass
   end)
@@ -1275,6 +1411,7 @@ function Gfx.installGlobal()
   local GMat = require("src.colosseum.render.gfx.GfxMaterial")
   GMat.install()
   pcall(function() require("src.colosseum.render.gfx.GfxLights").install() end)
+  pcall(D60.install) -- droid60
   local function rulesOn(st)
     return not Gfx.disabled and Gfx.eff().matColours == "game" and not (st and st.inShadow)
   end
@@ -1282,8 +1419,11 @@ function Gfx.installGlobal()
   CM.shader = function(...)
     local st = Gfx.frame
     if st and st.useVariant and not st.inShadow then
+      if not st.warmChecked then local ok4, r4 = pcall(Build4.prewarm, st); if ok4 and r4 then st.warmChecked = true end end -- hitch1: handed to the driver's threads where it has them
       if not st.warmChecked then st.warmChecked = true; pcall(Gfx.prewarm, st) end -- round 8
-      local v = Gfx.frameVariant(nil, st.mrt, st) -- gfxperf2: once per frame per bucket (was Gfx.variant per draw)
+      if not st.warm606 then st.warm606 = true; pcall(Plain606.warm, st) end -- droid606
+      local b6 = st.drawModel and Plain606.pick(st, st.drawModel) or nil -- droid606: a plain model: the shader without what it never uses
+      local v = b6 and Gfx.frameVariant(b6, st.mrt, st) or Gfx.frameVariant(nil, st.mrt, st) -- gfxperf2: once per frame per bucket (was Gfx.variant per draw)
       if v then sendFrame(v, st); sendDraw(v, st); return v end
     end
     if rulesOn(st) then
@@ -1310,6 +1450,7 @@ function Gfx.installGlobal()
   local oSkinPose, oSkinSend = CS.pose, CS.send
   local ffi = require("ffi")
   CS.pose = function(self, ...)
+    if D60.REPOSE and D60.posed(self, Gfx.frame, ...) then return end -- droid602: the bones already hold this very pose (a mirror image, two people of one model in step)
     if self.mode == "gpu" and self.boneData and Gfx._motionWanted then
       local size = self.boneData:getSize()
       if not self._gfxPrevBones or self._gfxPrevBones:getSize() ~= size then
@@ -1410,6 +1551,13 @@ function Gfx.installGlobal()
         vp = mul4i(jm, st.jitter, vp)
       else vp = GM.mul4(st.jitter, vp) end
     end
+    if st.ng and st.mrt and mrtDepth == 0 and opts and opts.view and not self.skin then -- droid604: PRE: a big standing model's solid parts, depth only, first
+      local S64 = require("src.colosseum.render.gfx.GfxScene64")
+      if S64.PRE and ((self._pre604 ~= st and self._big604 ~= false) or st.ahead604) then
+        local okP, eP = pcall(S64.first, st, self, vp, opts)
+        if not okP then err("depth first", eP); S64.PRE = false; st.preZ = nil end
+      end
+    end
     -- round 6: the parts this draw will bind (GfxMatClass.partFor follows them in order)
     -- (CmdlMesh.draw sorts self.sorted itself when it has a view: resolved at the first bind)
     st.drawModel = self
@@ -1438,8 +1586,11 @@ function Gfx.installGlobal()
       end
       Gfx.stats.mrtDraws = (Gfx.stats.mrtDraws or 0) + 1 -- gfxperf3
       mrtDepth = mrtDepth + 1
+      if mrtDepth == 1 then D60.keepShader = lazy and D60._shHook or false end -- droid60: SHADER (outermost draw only)
+      if mrtDepth > 1 then D60.keepShader = false end -- droid60
       local ok, r = pcall(plainDraw, self, vp, opts)
       mrtDepth = mrtDepth - 1
+      D60.keepShader = false -- droid60
       if lazy then
         if mrtDepth <= 0 then mrtDepth = 0; mrtPend = st end -- gfxperf3: a nested draw leaves the set bound for its caller's parts
       else G.setCanvas(st._oneSet) end
@@ -1526,6 +1677,9 @@ function Gfx.installGlobal()
   local oA = FA.draw
   FA.draw = function(self, ...)
     if Gfx.lodSkip(self) then return 0 end
+    local st6 = Gfx.frame -- droid60: far outside the picture: no pose, no draw
+    if D60.ACTORS and st6 and st6.kind == "field" and not st6.inShadow and self._gfxDrawn60 and D60.actorOut(self, (...), st6.owner) then return 0 end
+    self._gfxDrawn60 = true
     return oA(self, ...)
   end
 
@@ -1678,6 +1832,7 @@ end
 
 -- ---- finish (scene drawn, its canvas still bound) ---------------------------------------------
 function Gfx.finish(owner, vp, view)
+  local cm1 = package.loaded["src.colosseum.render.CmdlMesh"]; if cm1 and cm1.cut then cm1.cut = nil end -- cptc1: the hole round Wes (plus/polish/CutAway1) belongs to this field frame only
   local st = Gfx.frame
   if not st or st.owner ~= owner then Gfx.frame = nil; return end
   local ok, e = pcall(Gfx._finish, st, vp, view)
@@ -1716,7 +1871,8 @@ function Gfx._finish(st, vp, view)
   -- EDGE-ADAPTIVE upscale: the screen's next draw of this canvas goes
   -- through the FSR1-style filter instead (GfxPost.upscale)
   if st.eff.upscale == "fsr" and (st.scale or 1) < 0.999 then Gfx.armUpscale(st.scene) end
-  Gfx.stats.last = { ng = st.ng, hdr = st.hdr, shadow = st.shadowReady, w = st.scene:getWidth(), h = st.scene:getHeight(),
+  Gfx.stats.last = { roomName = st.roomName, -- droid60: + roomName
+    ng = st.ng, hdr = st.hdr, shadow = st.shadowReady, w = st.scene:getWidth(), h = st.scene:getHeight(),
     msaa = st.scene.getMSAA and st.scene:getMSAA() or 0, kind = st.kind, frameMs = (now() - st.t0) * 1000,
     room = st.roomRec ~= nil, lit = st.roomLights ~= nil, locals = st.lightU and #st.lightU.loc or 0, fog = st.fogU ~= nil,
     key = st.keyFrom, cascades = st.shadowReady and st.cascades or 0, variant = st.usedVariant, taa = st.jitter ~= nil,
@@ -1755,6 +1911,7 @@ end
 -- ---- the host (ColosseumRuntime): frame cap, overlay, the GFX screen -------------------------
 function Gfx.install(host)
   Gfx.installGlobal()
+  pcall(function() require("src.colosseum.render.gfx.GfxJit62").install() end) -- droid602: room for LuaJIT's compiled code (it was thrown away and made again all the time)
   -- round 5: the surface-map binder (Mesh:setTexture, chained) + run-time map release
   pcall(function() require("src.colosseum.render.gfx.GfxSurface").install() end)
   -- round 6: material kinds (model files), the surface-map disk cache (texture hashes, CLEAR)
@@ -1790,12 +1947,19 @@ function Gfx.install(host)
       if O.closed then Gfx.options = nil end
       return
     end
-    return oUpdate(h, dt, ...)
+    local t60 = now() -- droid60
+    local ru = oUpdate(h, dt, ...)
+    Gfx._upd60 = (now() - t60) * 1000
+    return ru
   end
   host.draw = function(h, ...)
     Gfx._drawNo = (Gfx._drawNo or 0) + 1 -- ngdefault2: screen frames (Gfx.holdNg: one compile per frame)
+    pcall(Build4.step) -- hitch1: finished shaders taken over; a changed row put through once its shaders are there
     Gfx.applyScales()
+    local t60 = now() -- droid60
     local r = oDraw(h, ...)
+    Gfx._drw60 = (now() - t60) * 1000 -- droid60
+    if R60.active() then local gs = love.graphics.getStats(); Gfx._calls60, Gfx._canv60, Gfx._shsw60 = gs.drawcalls, gs.canvasswitches, gs.shaderswitches end -- droid60
     Gfx.disarmUpscale()
     if Gfx.options then pcall(Gfx.options.draw, Gfx.options) end
     pcall(Gfx.drawOverlay)
@@ -1805,6 +1969,7 @@ function Gfx.install(host)
   host.keypressed = function(h, key, ...)
     if Gfx.options then return Gfx.options:keypressed(key) end
     if key == "f10" then return Gfx.openOptions() end
+    if key == "f8" then return Gfx.toggleRecord() end -- droid60: the 60 s frame log
     if key == "f9" then
       local cur = Gfx.eff().perf
       return GS.change("perf", cur == "off" and "fps" or (cur == "fps" and "full" or "off"))
@@ -1817,6 +1982,8 @@ function Gfx.install(host)
   end
   host.touchpressed = function(h, id, x, y, ...)
     if Gfx.options then return Gfx.options:touchpressed(id, x, y) end
+    local b60 = Gfx._recRect -- droid60: the overlay's REC button
+    if b60 and Gfx.eff().perf == "full" and x >= b60[1] and y >= b60[2] and x <= b60[1] + b60[3] and y <= b60[2] + b60[4] then return Gfx.toggleRecord() end
     if oTp then return oTp(h, id, x, y, ...) end
   end
   host.touchmoved = function(h, id, x, y, ...)
@@ -1874,6 +2041,8 @@ function Gfx.capFrame()
   ft.last = t
   ft.i = ft.i % 120 + 1
   ft.ms[ft.i] = dt * 1000
+  local ok6, e6 = pcall(Gfx.tick60, dt) -- droid60
+  if not ok6 then err("tick60", e6) end
 end
 
 function Gfx.frameStats()
@@ -1887,7 +2056,8 @@ end
 local overlayFont = {}
 function Gfx.drawOverlay()
   local eff = Gfx.eff()
-  if eff.perf == "off" then return end
+  Gfx._recRect = nil -- droid60
+  if eff.perf == "off" and not R60.active() and not R60.message then return end -- droid60: a running / just saved log is shown without the overlay
   local G = g()
   local w = G.getDimensions()
   local s = eff.uiScale or 1
@@ -1899,7 +2069,9 @@ function Gfx.drawOverlay()
   G.setCanvas()
   G.setFont(overlayFont[size])
   local avg, mx = Gfx.frameStats()
-  local lines = { ("%d fps  %.1f ms (max %.1f)"):format(love.timer.getFPS(), avg, mx) }
+  local lines = eff.perf ~= "off" and { ("%d fps  %.1f ms (max %.1f)"):format(love.timer.getFPS(), avg, mx) } or {} -- droid60: off + recording
+  if eff.perf ~= "off" and A60.acting() then lines[#lines + 1] = ("AUTO RENDER SCALE %d%% (%s)"):format(math.floor(A60.k * 100 + 0.5), A60.state.note) end -- droid60
+  if R60.active() then lines[#lines + 1] = ("RECORDING %d s"):format(math.ceil(R60.left())) elseif R60.message then lines[#lines + 1] = R60.message end -- droid60
   if eff.perf == "full" then
     local last = Gfx.stats.last or {}
     local st = G.getStats()
@@ -1930,6 +2102,14 @@ function Gfx.drawOverlay()
   G.rectangle("fill", x - 6, y - 4, bw + 12, #lines * lh + 8, 4, 4)
   G.setColor(0.7, 1, 0.75, 1)
   for i, l in ipairs(lines) do G.print(l, x, y + (i - 1) * lh) end
+  if eff.perf == "full" then -- droid60: the REC button (touch; F8 on a keyboard)
+    local bh, bx, by = math.max(lh * 2, 40 * s), x - 6, y + #lines * lh + 10
+    local lab = R60.active() and "STOP" or "REC 60 S"
+    local bw2 = math.max(90 * s, f:getWidth(lab) + 24)
+    G.setColor(R60.active() and 0.75 or 0.12, 0.12, 0.14, 0.85); G.rectangle("fill", bx, by, bw2, bh, 6, 6)
+    G.setColor(1, 1, 1, 1); G.print(lab, bx + (bw2 - f:getWidth(lab)) / 2, by + (bh - f:getHeight()) / 2)
+    Gfx._recRect = { bx, by, bw2, bh }
+  end
   G.pop()
 end
 

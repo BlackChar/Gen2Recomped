@@ -413,7 +413,8 @@ function P.collision(def, info, scale)
       return { kind = "box", w = max(1, (info.bmax[1] - info.bmin[1]) / 2 * 0.92), d = max(1, (info.bmax[3] - info.bmin[3]) / 2 * 0.92), h = h,
         cx = (info.bmax[1] + info.bmin[1]) / 2, cz = (info.bmax[3] + info.bmin[3]) / 2 }
     end
-    return { kind = "box", w = (c.w or 4) * scale, d = (c.d or 4) * scale, h = h, cx = (c.x or 0) * scale, cz = (c.z or 0) * scale }
+    return { kind = "box", w = (c.w or 4) * scale, d = (c.d or 4) * scale, h = h, cx = (c.x or 0) * scale, cz = (c.z or 0) * scale,
+      r = c.road and c.road * scale or nil } -- cpcoll1: r = the one circle a ROAD gives the piece (road/RoadDecor; assets/TrueColl)
   end
   -- auto: a cylinder inside the footprint (a palm's crown does not block, its trunk does: set r)
   if not info then return { kind = "cyl", r = 4, h = h } end
@@ -576,7 +577,10 @@ function P.fieldModel(field, ref, scale, content, e)
     if not m.piece then
       local info = { bmin = m.rec.bmin or { -4, 0, -4 }, bmax = m.rec.bmax or { 4, 8, 4 } }
       m.piece = { def = def, info = info, coll = P.collision(def, info, 1), original = true }
+      pcall(require("src.colosseum.plus.assets.CollFit").attach, m.piece, ref, m.rec.cmdl1) -- collfit1: its outline
+      m.rec.cmdl1 = nil
     end
+    if m.mesh and not m.zf2 then m.zf2 = true; pcall(function() local b0, b1 = m.rec.bmin, m.rec.bmax; require("src.colosseum.plus.zfight.ZBias").piece(m.mesh, b0 and b1 and b1[2] - b0[2] or 99) end) end -- cpzf2: our own models have a depth rank too
     return m
   end
   return P.cutModel(field, ref, def, theme, scale)
@@ -589,10 +593,16 @@ function P.cutModel(field, ref, def, theme, scale)
   local hit = field.models[key]
   if hit and hit.tc == field.texCache then return hit end -- (a model made with an older TexCache would draw released images)
   local room = def.room or theme.room
-  local g, why = P.roomGeo(field.cache, field.index, room)
+  local g, why, bytes, info -- obuild3
+  local okS3, S3 = pcall(require, "src.colosseum.plus.assets.PieceStore3") -- obuild3: a cut already made from this cache (kept in the player's save folder, or fresh from the worker) needs no room
+  if okS3 and S3.ON then local okG, b3, i3, rec3 = pcall(S3.get, P, field, ref, def, room, scale); if okG and b3 then bytes, info, g = b3, i3, { rec = rec3 } end end
+  if not bytes then
+  g, why = P.roomGeo(field.cache, field.index, room)
   if not g then return nil, why end
-  local bytes, info = P.cut(g, def, { scale = scale })
+  bytes, info = P.cut(g, def, { scale = scale })
   if not bytes then return nil, ref .. ": " .. tostring(info) end
+  if okS3 and S3.ON then pcall(S3.put, P, field, ref, def, room, scale, bytes, info) end -- obuild3
+  end
   local CmdlMesh = require("src.colosseum.render.CmdlMesh")
   local mesh, merr = CmdlMesh.fromBytes(bytes, field.texCache)
   if mesh then attachTev(field.cache, g.rec, mesh, info.matMap) end
@@ -603,6 +613,7 @@ function P.cutModel(field, ref, def, theme, scale)
   if mesh then pcall(function() require("src.colosseum.render.gfx.GfxMatClass").tagPiece(ref, mesh) end) end -- gfxperf3: the Mt. Battle bushes' untextured see-through parts are foliage, not glass (render/gfx/GfxMatClass.FOLIAGE_PIECES)
   local rec = { file = key, name = key, archive = "piece", piece = ref, bmin = info.bmin, bmax = info.bmax }
   local m = { rec = rec, mesh = mesh, err = merr, clips = {}, speeds = {}, tc = field.texCache, piece = { def = def, info = info, coll = P.collision(def, info, scale) } }
+  pcall(require("src.colosseum.plus.assets.CollFit").attach, m.piece, ref, bytes) -- collfit1: solid where you see it (a cut is made at the size it is drawn)
   field.models[key] = m
   return m
 end

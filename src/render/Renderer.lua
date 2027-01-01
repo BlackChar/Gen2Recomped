@@ -402,6 +402,7 @@ function Renderer:beginFrame(transparent)
   self.uprightActive = false
   self.uiOverride = nil
   self.worldOverride = nil
+  self.sceneBack = nil
   -- warp-fade overlay from Transition (issue #121); cleared each frame so
   -- a popped transition cannot leave a sticky black veil
   self.worldFadeAlpha = nil
@@ -1383,6 +1384,20 @@ function Renderer:endFrame(zones, worldZones)
     love.graphics.pop()
   end
 
+  -- A STATE'S OWN WINDOW-SIZED PICTURE (BATTLE UI = COLOSSEUM / XD: the whole
+  -- battle, scene and windows, src/battle/BattleStyle3D.lua). It fills the
+  -- window under the UI canvas, in its own colours: no zone shader and no
+  -- letterbox, whatever size the box or menu over it asked for.  -- battleui1
+  local back = self.sceneBack
+  if back then
+    love.graphics.setScissor(0, 0, ww, wh)
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.setBlendMode("none")
+    love.graphics.draw(back, 0, 0, 0, ww / back:getWidth(), wh / back:getHeight())
+    love.graphics.setBlendMode("alpha")
+    love.graphics.setScissor()
+  end
+
   -- UI: anchored regions against their screen edges, the rest in the classic
   -- centred letterbox.  With nothing anchored this is the single blit it has
   -- always been.
@@ -1444,7 +1459,12 @@ function Renderer:endFrame(zones, worldZones)
       fills = false
     end
     if fills and require("src.core.GameVersion").isGen3() then
-      self:bleedEdges(self.canvas, Ux, Uy, uox, uoy, ww, wh)
+      -- (a full-screen picture that can go on past its own edge draws that itself; only while nothing opaque covers it)
+      local stack = GameMod.stack
+      local base = stack and stack.states and stack.visibleBase and stack.states[stack:visibleBase()]
+      if not (base and base.drawBackdrop and base:drawBackdrop(uox, uoy, Ux, Uy, ww, wh)) then
+        self:bleedEdges(self.canvas, Ux, Uy, uox, uoy, ww, wh)
+      end
     end
     local uiSource=self.uiOverride or self.canvas
     local uiFactor=uiSource:getWidth()/uiw

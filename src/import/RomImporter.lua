@@ -1282,8 +1282,9 @@ local CACHE_FORMAT = "rom-cache-v361:"
 -- selectors in generated text so Kid Red, Green and other authored lines use
 -- the ROM palette instead of the old one-colour fallback.
 -- v271: levels to 255 (the widened experience curves), Mega Evolution icons, battle windows, trainer pictures
+-- v277: the DIVE patches of the sea and their lines, the song of Shangjuan Island
 -- v276: the bag menu of the ROM (key items on SELECT)
-local ADVENTURE_RED_CACHE_FORMAT = "rom-cache-adventure-red-v276:"
+local ADVENTURE_RED_CACHE_FORMAT = "rom-cache-adventure-red-v277:"
 -- The completion marker is written under each version's cache prefix
 -- (rom-cache.complete for Red, blue/rom-cache.complete for Blue).
 local MARKER_PATH = "rom-cache.complete"
@@ -1463,7 +1464,12 @@ local function markerFor(version)
   -- -- g5evo3 gen5-evolution-anim-v1: gen5_evolution.anims (Gen5EvolutionArt:
   -- the cylinder's BTA scroll, BCA climax, BMA climax alphas) for the
   -- evolution scene; both BW caches re-import once
-  if version == "black" or version == "white" then revision = "gen5-form-personal-v1:gen5-form-sprites-v1:gen5-dex-area-v1:gen5-cgear-v1:gen5-field-parts-v11:gen5-script-link-v23:gen5-marts-bp-v1:gen5-door-camera-v1:gen5-building-anim-v1:gen5-npc-ranges-v1:gen5-gym-fx-v3:gen5-starter-v6:gen5-moveanim-v2:gen5-facilities-v1:gen5-musical-v2:gen5-field-fx-v1:gen5-title-v1:gen5-naming-v1:gen5-maps-v1:gen5-battle-bag-v1:gen5-town-map-v2:gen5-xtransceiver-v1:gen5-shop-art-v1:gen5-windows-v1:ds-back-throw-v1:gen5-encounter-fx-v4:gen5-floor-layers-v2:gen5-money-v12:gen5-egg-moves-v1:gen5-buyer-v1:gen5-egg-hatch-v1:gen5-evolution-anim-v1:" end  -- bwlifts4: gym-fx v3; g5evo3: evolution-anim v1
+  -- gen5-field-parts-v12 (bwlight3; Black / White only, asked once, saves are not
+  -- touched): the street lamps, ship, trains and doors of the chunks without a
+  -- grid (Gen5Maps), the camera records' own near / far (Gen5Field), the
+  -- weathers' light (gen5_area_light.weather) and a picture's edge mode on
+  -- terrain (Gen4Terrain `wrap`)
+  if version == "black" or version == "white" then revision = "gen5-form-personal-v1:gen5-form-sprites-v1:gen5-dex-area-v1:gen5-cgear-v1:gen5-field-parts-v12:gen5-script-link-v23:gen5-marts-bp-v1:gen5-door-camera-v1:gen5-building-anim-v1:gen5-npc-ranges-v1:gen5-gym-fx-v3:gen5-starter-v6:gen5-moveanim-v2:gen5-facilities-v1:gen5-musical-v2:gen5-field-fx-v1:gen5-title-v1:gen5-naming-v1:gen5-maps-v1:gen5-battle-bag-v1:gen5-town-map-v2:gen5-xtransceiver-v1:gen5-shop-art-v1:gen5-windows-v1:ds-back-throw-v1:gen5-encounter-fx-v4:gen5-floor-layers-v2:gen5-money-v12:gen5-egg-moves-v1:gen5-buyer-v1:gen5-egg-hatch-v1:gen5-evolution-anim-v1:" end  -- bwlifts4: gym-fx v3; g5evo3: evolution-anim v1
   -- emerald-trade-scene-v3 / firered-trade-scene-v1: the in-game trade
   -- sequence's art (extractTradeScene, gen3_trade_art) -- without it special
   -- 257 falls back to the bare swap, so both Gen 3 caches re-import once
@@ -2067,7 +2073,11 @@ local UD_URL = "https://discord.gg/VswK7HpYab"
 local CREDITS = {
   default = {
     by = "UNDERdecoded",
-    links = { { label = "DONATE", url = DONATE_URL } },
+    -- coordfix support: the money is for the LAUNCHER, not for the games, and the
+    -- button says so ("Yes change the buttons"). `long` + `note`: the side rail
+    -- (LauncherSidebar:_sbDrawRailFoot); `label`: the classic layout's corner.
+    links = { { label = "SUPPORT", long = "Support the launcher",
+                note = "Optional. All games stay free.", url = DONATE_URL } },
   },
   -- coordfix credit: the user had "bryanthaboi" replaced with Ceedrack on the launcher footer
   red = { by = "Ceedrack", links = {} },
@@ -3046,12 +3056,54 @@ end
 -- Skipped rather than deleted: the file is the player's, it may be perfectly
 -- good and merely unsupported on this build, and quietly removing someone's ROM
 -- is not ours to do. The set lives for the session, so relaunching retries.
+-- coordfix hang: WHAT A FILE LYING THERE IS, REMEMBERED. Every start read every
+-- .gb / .gba / .nds in the folder whole and hashed it, on the main thread: a
+-- folder full of games, or one far too big file, and the launcher did not come
+-- up. A file is read once; after that its size and date answer. One that no
+-- cartridge can be as big as is not read at all.
+local PENDING_MAX = 600 * 1024 * 1024
+local PENDING_SEEN = "launcher_files_seen.txt"
+local pendingSeen
+local function seenFiles()
+  if pendingSeen then return pendingSeen end
+  pendingSeen = {}
+  pcall(function()
+    for key, version in (love.filesystem.read(PENDING_SEEN) or ""):gmatch("([^\t\r\n]+)\t([^\r\n]*)") do pendingSeen[key] = version end
+  end)
+  return pendingSeen
+end
+local function seenKey(name)
+  local info = love.filesystem.getInfo(name, "file")
+  if not (info and info.size and info.modtime) then return nil, info end
+  -- (the app's version too: a later one may know more cartridges)
+  return ("%s|%d|%d|%s"):format((name:gsub("[\t\r\n]", " ")), info.size, info.modtime,
+    tostring(require("src.core.Version").engine)), info
+end
+local function rememberFile(key, version)
+  if not key then return end
+  local seen = seenFiles()
+  seen[key] = version or ""
+  pcall(function()
+    local out = {}
+    for k, v in pairs(seen) do out[#out + 1] = k .. "\t" .. v end
+    table.sort(out)
+    love.filesystem.write(PENDING_SEEN, table.concat(out, "\n") .. "\n")
+  end)
+end
+
 local function findPendingRom(ready, skip)
   for _, name in ipairs(pendingRomPaths()) do
     if not (skip and skip[name]) then
-      local data = love.filesystem.read(name)
+      local key, info = seenKey(name)
+      local known = key and seenFiles()[key]
+      -- known: not a game of ours, or one that is imported already
+      local pass = (known ~= nil and (known == "" or ready[known]))
+        or (info and tonumber(info.size) or 0) > PENDING_MAX
+      local data = not pass and love.filesystem.read(name) or nil
+      if type(data) == "string" and not isSupportedRomSize(#data, data) then rememberFile(key, nil) end
       if type(data) == "string" and isSupportedRomSize(#data,data) then
         local version = require('src.import.RomVerification').identify(data).version
+        rememberFile(key, version)
         if version and not ready[version] then
           return name, data, realPathFor(name)
         end
@@ -3810,15 +3862,23 @@ function RomImporter.new(onComplete, opts)
   for _, version in ipairs(GameVersion.ORDER) do
     if not self.ready[version] then needRom = true; break end
   end
+  -- coordfix hang: (a launch that ended right after "versions scanned" stopped
+  -- in one of the steps below, from before they left their names: leave the
+  -- files alone this once)
   if android and needRom and not interrupted then
+    local went = BootTrace.lastStage() ~= "launcher: versions scanned"
+      and BootTrace.step("leftover game files", function()
     local name, data, romPath = findPendingRom(self.ready, self.failedRoms)
     if name then
       self:startData(data, name, romPath)
     else
       -- The picker runs as its own activity and Android may kill us while it
       -- is up, so a rejected pick can outlive the focus handler (#442).
-      consumePickedRomError(self)
+      local info = love.filesystem.getInfo("picked_rom.gb", "file")
+      if (info and tonumber(info.size) or 0) <= PENDING_MAX then consumePickedRomError(self) end
     end
+    end)
+    if not went then self:_leaveLeftovers() end
   end
 
   -- Mouse-wheel scroll for the save-slot / mods lists.  main.lua (off limits)
@@ -3861,10 +3921,13 @@ function RomImporter.new(onComplete, opts)
     local ok, Check = pcall(require, "src.update.Check")
     if ok and Check then
       self.Check = Check
-      pcall(BootTrace.timed, "update check start", Check.start) -- upd6
+      BootTrace.step("update check", function() -- coordfix hang
+        pcall(BootTrace.timed, "update check start", Check.start) -- upd6
+      end)
     end
   end
 
+  BootTrace.mark("launcher: options") -- coordfix hang
   -- The generation the player last filtered the chip row to (see
   -- _selectGeneration).  `false` is ALL and is what a fresh options file says,
   -- so nothing changes for anybody who never opens the dropdown.
@@ -4045,6 +4108,8 @@ function RomImporter:focus(f)
     return
   end
   if self.interruptedImport then return end
+  -- coordfix hang: only what the picker just brought, not what stopped the start
+  if self.leftoversOff and not self.pickPending and not self:_pickManyActive("rom") then return end
   for _, v in ipairs(GameVersion.ORDER) do
     if not self.ready[v] then
       local name, data, romPath = findPendingRom(self.ready, self.failedRoms)
@@ -4522,6 +4587,8 @@ function RomImporter:startData(data, displayName, sourcePath, verified)
         and not displayName:find("[/\\]")
         and not (GameVersion.isColosseum and GameVersion.isColosseum(version))
         and not (GameVersion.isXd and GameVersion.isXd(version)) then -- xd1: a disc is never a consumed cartridge pick
+      love.filesystem.remove(displayName)
+    elseif self.android and displayName == "picked_rom.gb" then -- discback: the app's own 1.4 GB copy of a picked disc (never the player's file)
       love.filesystem.remove(displayName)
     end
     self.importing = nil
@@ -5687,6 +5754,18 @@ function RomImporter:_acknowledgeInterruptedImport()
   end
 end
 
+-- coordfix hang: the files lying in the folder when a start had to leave them
+-- alone stay untouched this session (they are the player's: nothing is deleted)
+function RomImporter:_leaveLeftovers()
+  self.leftoversOff = true
+  self.failedRoms = self.failedRoms or {}
+  pcall(function()
+    for _, name in ipairs(pendingRomPaths()) do
+      if name ~= "picked_rom.gb" then self.failedRoms[name] = true end
+    end
+  end)
+end
+
 function RomImporter:choose(version)
   if self.workState == "working" then return end
   self:_acknowledgeInterruptedImport()
@@ -5709,11 +5788,14 @@ function RomImporter:choose(version)
     -- Prefer a not-yet-imported .gb/.gbc already in the save dir (USB copy, or
     -- a fresh SAF pick).  Never reuse an already-imported cart's file -- that
     -- was the #167 failure mode (second Choose just re-extracted Red).
+    if self.leftoversOff then -- coordfix hang: the app's own copy of an old pick; a new one takes its name
+      pcall(love.filesystem.remove, "picked_rom.gb")
+    end
     local name, data, romPath = findPendingRom(self.ready, self.failedRoms)
     if name then
       self:startData(data, name, romPath)
-    elseif consumePickedRomError(self) then
-      return   -- a rejected pick explains itself instead of silently reopening
+    elseif consumePickedRomError(self) then -- (a rejected pick explains itself instead of silently reopening)
+      return
     elseif not pickFile() then
       -- Picker unavailable (API < 19, or no document-picker app installed):
       -- fall back to the USB folder-drop path as a friendly notice, not an
@@ -5974,6 +6056,7 @@ end
 
 -- ------- gamepad virtual cursor (handheld / PortMaster) --------------------
 local PAD_DEAD = 0.28
+local PAD_SCROLL = 720 -- stickscroll1: right stick, px / s at full tilt (x the UI scale)
 local PAD_SPEED = 560   -- px/s at full stick deflection
 local PAD_DPAD_SPEED = 420
 
@@ -6043,33 +6126,19 @@ function RomImporter:_updatePadCursor(dt)
     self._padCursor.y = math.max(oy, math.min(oy + h, ny))
   end
 
-  -- Right stick scrolls the active list (save slots or mods), or the whole page
-  -- when it is the thing that overflows.
+  -- Right stick scrolls what the mouse wheel would (a pop-up, the settings, the
+  -- page, or the open tab's list).  SDL's stick is positive when pushed DOWN and a
+  -- wheel notch is positive UP, hence the minus.  -- stickscroll1: the sign was the
+  -- other way round, so pushing down at the top of a page did nothing (PS5 report).
   local ry = self._padAxis.righty or 0
   if math.abs(ry) > PAD_DEAD then
     self:_activatePadCursor()
-    local step = -ry * 480 * dt
-    local maxPage = self._pageMax or 0
-    if maxPage > 0 then
-      self.pageScroll = math.max(0, math.min(maxPage, (self.pageScroll or 0) + step))
-    elseif self.tab == "mods" then
-      local maxS = self._modMax or 0
-      if maxS > 0 then
-        local next = (self.modScroll or 0) + step
-        self.modScroll = math.max(0, math.min(maxS, next))
-      end
-    elseif self.tab == "find" then
-      local maxS = self._findMax or 0
-      if maxS > 0 then
-        local next = (self.findScroll or 0) + step
-        self.findScroll = math.max(0, math.min(maxS, next))
-      end
-    elseif GameVersion.VERSIONS[self.tab] then
-      local maxS = (self._slotMax and self._slotMax[self.tab]) or 0
-      if maxS > 0 then
-        local next = (self.slotScroll[self.tab] or 0) + step
-        self.slotScroll[self.tab] = math.max(0, math.min(maxS, next))
-      end
+    local s = self._s or 1
+    if self.settingsOpen or (self.sidebarMode and self.section == "settings") then
+      self.settingsScroll = math.max(0, math.min(self._settingsMax or 0,
+        (self.settingsScroll or 0) + ry * PAD_SCROLL * s * dt))
+    else
+      self:wheelmoved(0, -ry * PAD_SCROLL * dt / 48)
     end
   end
 end
@@ -6084,6 +6153,9 @@ function RomImporter:gamepadpressed(_, button)
   -- (sticks and dpad are position-independent) and click on nothing.
   local action = GamepadMap.mapGamepadButton(button)
   do local okD, usedD = pcall(function() return require("src.ui.online.DiscordBadge").gamepadpressed(self, button) end); if okD and usedD then return end end -- discord1: D-pad / A / B in the Discord menu
+  if self._sbMore and require("src.import.LauncherUpright").gamepadpressed(self, button) then return end -- upright1: the More sheet
+  if self._achReset and require("src.achievements.ResetAsk").gamepadpressed(self, button) then return end -- achsave1
+  if self._hidGames and require("src.import.LauncherHidden").gamepadpressed(self, button) then return end -- hide1: the HIDDEN GAMES pop-up
   do local okG, usedG = pcall(function() return require("src.ui.GcSaveUI").gamepadpressed(self, button) end); if okG and usedG then return end end -- gcsave2: the GameCube save import / export modal
   do local okP, usedP = pcall(function() return require("src.ui.colosseum.plus.PlusLauncher").gamepadpressed(self, button) end); if okP and usedP then return end end -- plus: COLOSSEUM+ modal / Y opens it
   if action == "a" then
@@ -6540,6 +6612,8 @@ function RomImporter:draw()
   local fullW, fullH = love.graphics.getDimensions()
   local ox, oy, width, height = SafeArea.rect()
   local s = clamp(height / 768, 0.7, 1.6)
+  self._upright = require("src.import.LauncherUpright").want(self, width, height) -- upright1: a phone held upright (src/import/LauncherUpright)
+  if self._upright then s = require("src.import.LauncherUpright").scale(width, height) end
   local pulse = self.pulse
   self._s = s
 
@@ -6560,7 +6634,7 @@ function RomImporter:draw()
   -- Fonts + size-dependent scenery, rebuilt only when the window / safe
   -- area changes (rotation, resize, inset changes).
   local launcherFont=require("src.translation.Service").launcherFont
-  local fontKey = ("%dx%d@%d,%d"):format(fullW, fullH, ox, oy)..tostring(launcherFont)
+  local fontKey = ("%dx%d@%d,%d/%.3f"):format(fullW, fullH, ox, oy, s)..tostring(launcherFont)
   if self.fontKey ~= fontKey then
     self.fontKey = fontKey
     local function f(px)
@@ -6688,7 +6762,15 @@ function RomImporter:draw()
     sbTopH = self:_sbDrawTopBar(ox, oy, width, s, height)
     pcall(function() require("src.ui.online.DiscordBadge").bar(self, ox, oy, width, sbTopH) end) -- discord1: the Discord chip sits top right of this bar
     local sbW, sbCompact = self:_sbWidth(width, s)
+    if self._upright then -- upright1: the bar along the bottom; the page ends above it
+      sbW = 0
+      local navH = require("src.import.LauncherUpright").barHeight(s)
+      height = height - navH
+      require("src.import.LauncherUpright").drawBar(self, ox, oy + height, width, navH, s, PAL, col)
+      self._sbContentRect = { x = ox, y = oy + sbTopH, w = width, h = height - sbTopH }
+    else
     self:_sbDrawRail(ox, oy + sbTopH, sbW, height - sbTopH, s, sbCompact)
+    end
     appW = math.min(width - sbW, 1440 * s)
     appX = ox + sbW + (width - sbW - appW) / 2
     padH = clamp(appW * 0.03, 12 * s, 26 * s)
@@ -7207,7 +7289,10 @@ function RomImporter:draw()
     elseif upStatus == "downloading" then
       love.graphics.setFont(self.hintFont)
       col(PAL.detail)
-      love.graphics.print("Downloading update", innerX, by + 7 * s)
+      local dlText = Strings("Downloading update") -- upd2: how far it is, or that it cannot show it
+      if upInfo and upInfo.still then dlText = Strings("Downloading update: the screen stands still for a few minutes. Please keep the app open.")
+      elseif (upProgress or 0) > 0 then dlText = ("%s  %d%%"):format(dlText, math.floor(upProgress * 100)) end
+      love.graphics.print(dlText, innerX, by + 7 * s)
       local h2 = math.max(8, 10 * s)
       local track = by + bannerH - h2 - 8 * s
       col(PAL.bgBot, 0.85)
@@ -7772,6 +7857,9 @@ function RomImporter:draw()
   end
 
   pcall(function() require("src.ui.colosseum.plus.PlusLauncher").draw(self) end) -- plus: the COLOSSEUM+ slot modal
+  if self._sbMore then pcall(require("src.import.LauncherUpright").draw, self) end -- upright1
+  if self._achReset then pcall(require("src.achievements.ResetAsk").draw, self) end -- achsave1
+  if self._hidGames or self._hidToast then pcall(require("src.import.LauncherHidden").draw, self) end -- hide1
   pcall(function() require("src.ui.GcSaveUI").draw(self) end) -- gcsave2: the GameCube save import / export modal
   pcall(function() require("src.ui.online.DiscordBadge").draw(self) end) -- discord1: Discord chip (top right) + its menu
   -- Gamepad virtual cursor (drawn last so it sits above the CRT overlay).
@@ -7854,6 +7942,9 @@ end
 
 function RomImporter:mousepressed(x, y, button)
   do local okD, usedD = pcall(function() return require("src.ui.online.DiscordBadge").mousepressed(self, x, y, button) end); if okD and usedD then return end end -- discord1: Discord chip / menu
+  if self._sbMore and require("src.import.LauncherUpright").mousepressed(self, x, y, button) then return end -- upright1: the More sheet
+  if self._achReset and require("src.achievements.ResetAsk").mousepressed(self, x, y, button) then return end -- achsave1
+  if self._hidGames and require("src.import.LauncherHidden").mousepressed(self, x, y, button) then return end -- hide1: the HIDDEN GAMES pop-up
   do local okG, usedG = pcall(function() return require("src.ui.GcSaveUI").mousepressed(self, x, y, button) end); if okG and usedG then return end end -- gcsave2: the GameCube save import / export modal
   do local okP, usedP = pcall(function() return require("src.ui.colosseum.plus.PlusLauncher").mousepressed(self, x, y, button) end); if okP and usedP then return end end -- plus: COLOSSEUM+ button / modal
   if self._rename then return end -- the rename modal swallows all clicks
@@ -8476,6 +8567,9 @@ function RomImporter:_glassyButton(x, y, w, h, label, font, enabled)
   label=Strings(label)
   local s = self._s
   local r = 10 * s
+  for _, f in ipairs({ self.hintFont, self.warningFont }) do -- upright1: one line, never wrapped out of the button
+    if font:getWidth(label) > w - 10 * s and f:getHeight() < font:getHeight() then font = f end
+  end
   love.graphics.setFont(font)
   if enabled == false then
     col(PAL.disabled, 0.25)
@@ -8597,14 +8691,18 @@ function RomImporter:_playButton(x, y, w, h, gameName, ready, locked)
     end
     buttonShine(x, y, w, h, r, (pulse % 2.8) / 2.8)
     local label = "Play " .. gameName
-    local tw = self.playFont:getWidth(label)
     local tri = self.playFont:getHeight() * 0.55
+    local playFont = self.playFont -- upright1: a long name in a smaller font, else just "Play"
+    if playFont:getWidth(label) + tri + 36 * s > w then playFont = self.stateFont or playFont end
+    if playFont:getWidth(label) + tri + 36 * s > w then label, playFont = Strings("Play"), self.playFont end
+    love.graphics.setFont(playFont)
+    local tw = playFont:getWidth(label)
     local groupW = tri + 12 * s + tw
     local gx = x + (w - groupW) / 2
     local gy = y + h / 2
     col(PAL.playInk)
     love.graphics.polygon("fill", gx, gy - tri / 2, gx, gy + tri / 2, gx + tri * 0.9, gy)
-    printB(label, gx + tri + 12 * s, y + (h - self.playFont:getHeight()) / 2)
+    printB(label, gx + tri + 12 * s, y + (h - playFont:getHeight()) / 2)
     self.playButtonRect = rect
   else
     col(PAL.disabled, 0.3)
@@ -9165,11 +9263,15 @@ function RomImporter:_drawGamePanel(version, x, y, w, h, paged)
                    or tostring(version)
   local ready = (not locked) and self.ready[version] or false
 
-  -- header: name + status pill
-  love.graphics.setFont(self.gameNameFont)
+  -- header: name + status pill (upright1: the name leaves room for the pill)
+  local pillText = experimental and stage or ready and "GOOD TO GO" or locked and "COMING SOON" or "ROM REQUIRED"
+  local nameRoom, nameFont = w - self.pillFont:getWidth(pillText) - 40 * s, self.gameNameFont
+  for _, f in ipairs({ self.headFont, self.stateFont }) do if nameFont:getWidth(gameName) > nameRoom then nameFont = f end end
+  local shownName = ellipsize(nameFont, gameName, nameRoom)
+  love.graphics.setFont(nameFont)
   col(PAL.ink)
-  printB(gameName, x, y)
-  local nameW = self.gameNameFont:getWidth(gameName)
+  printB(shownName, x, y + (self.gameNameFont:getHeight() - nameFont:getHeight()) / 2)
+  local nameW = nameFont:getWidth(shownName)
   local pill
   -- BETA outranks GOOD TO GO: a finished import does not stop the version
   -- being unproven, and the pill is the one thing read at a glance.
@@ -9233,7 +9335,8 @@ function RomImporter:_drawGamePanel(version, x, y, w, h, paged)
   elseif version == "gold" then accent = PAL.chipGoldTop
   elseif version == "silver" then accent = PAL.chipSilverTop
   elseif version == "crystal" then accent = PAL.chipCrystalTop
-  elseif GameVersion.isFireRed(version) then accent = PAL.chipFireRedTop
+  elseif version == "adventure_red" then accent = PAL.chipAdventureRedTop -- ach2b: its own chip's colour, not FireRed's
+  elseif version == "firered" then accent = PAL.chipFireRedTop -- ach2b: was isFireRed(version), Adventure Red has its own line now
   elseif version == "emerald" then accent = PAL.chipEmeraldTop
   elseif version == "platinum" then accent = PAL.chipPlatinumTop
   elseif version == "heartgold" then accent = PAL.chipHeartGoldTop
@@ -11003,6 +11106,8 @@ end
 -- global love.wheelmoved in new(); see the chain there).  Clamped to the last
 -- content extent draw computed for that version.
 function RomImporter:wheelmoved(_, dy)
+  if self._achReset or self._sbMore then return end -- achsave1
+  if self._hidGames and require("src.import.LauncherHidden").wheelmoved(self, dy) then return end -- hide1
   local step = 48 * (self._s or 1)
   -- An open modal owns the wheel: the page behind it is not what the player is
   -- looking at, and a long description is the one thing here that needs it.
@@ -11753,12 +11858,14 @@ function RomImporter:_drawModsPanel(x, y, w, h, paged)
   local countX = x + nameW + 14 * s
   love.graphics.print(countText, countX,
     y + (headerH - self.hintFont:getHeight()) / 2)
+  local upright = self._upright -- upright1: the buttons get rows of their own under the heading
 
   local btnLabel = "Import mod .zip"
   local btnH = math.max(38 * s, self.saveBtnFont:getHeight() + 20 * s)
   local btnW = math.min(w * 0.5, self.saveBtnFont:getWidth(btnLabel) + 40 * s)
   local btnX = x + w - btnW
   local btnY = y + (headerH - btnH) / 2
+  if upright then btnW, btnX, btnY = w, x, y + headerH + 10 * s end
   self.modImportRect =
     self:_glassyButton(btnX, btnY, btnW, btnH, btnLabel, self.saveBtnFont, true)
 
@@ -11807,6 +11914,7 @@ function RomImporter:_drawModsPanel(x, y, w, h, paged)
       c.w = self.hintFont:getWidth(c.label) + 24 * s
     end
     local room = btnX - (countX + self.hintFont:getWidth(countText) + bulkGap)
+    if upright then room, bulkY = w + bulkGap * 2, btnY + btnH + 10 * s; headerH = bulkY + bulkH - y end
     local function span(list)
       local total = 0
       for _, c in ipairs(list) do total = total + c.w + bulkGap end
@@ -11823,7 +11931,7 @@ function RomImporter:_drawModsPanel(x, y, w, h, paged)
       for i, c in ipairs(shown) do if i ~= at then kept[#kept + 1] = c end end
       shown = kept
     end
-    local cx2 = btnX - bulkGap
+    local cx2 = upright and x + span(shown) - 2 * bulkGap or btnX - bulkGap
     for i = #shown, 1, -1 do
       local c = shown[i]
       cx2 = cx2 - c.w
@@ -12044,6 +12152,7 @@ function RomImporter:_drawModsPanel(x, y, w, h, paged)
     local genRowW = genW * ModGens.COUNT + genGap * (ModGens.COUNT - 1)
     local clusterW = math.max(chipW, tw, genRowW)
     local leftW = math.max(40 * s, innerW - clusterW - 14 * s)
+    if upright then leftW = innerW end -- upright1: the text takes the card's width, the switch row goes under it
     local descH = 0
     if m.description ~= "" then
       love.graphics.setFont(self.hintFont)
@@ -12051,6 +12160,8 @@ function RomImporter:_drawModsPanel(x, y, w, h, paged)
       descH = math.max(1, #dl) * self.hintFont:getHeight()
     end
     local clusterH = chipH + 6 * s + th + 6 * s + genH
+    local rowH = upright and th + 12 * s or 0
+    if upright then clusterH = 0 end
     local metaH = self.hintFont:getHeight() + 2 * s
     if checkLine then
       metaH = metaH + self.hintFont:getHeight() + 2 * s
@@ -12072,7 +12183,7 @@ function RomImporter:_drawModsPanel(x, y, w, h, paged)
       metaH = metaH + self.hintFont:getHeight() + 2 * s + descH
     end
     local bodyH = math.max(nameH + 4 * s + metaH, clusterH)
-    local cardH = padV * 2 + bodyH + 10 * s + btnH
+    local cardH = padV * 2 + bodyH + rowH + 10 * s + btnH
     layout[i] = { h = cardH, leftW = leftW, clusterW = clusterW,
       genW = genW, genH = genH, genGap = genGap, genRowW = genRowW,
       chipText = chipText, chipW = chipW, delW = delW,
@@ -12182,6 +12293,7 @@ function RomImporter:_drawModsPanel(x, y, w, h, paged)
       local clusterY = cy + padV
       local _, chipColor = modStatusChip(m.status)
       local chipX = clusterX + (L.clusterW - L.chipW) / 2
+      if upright then clusterY = cy + padV + L.bodyH + 12 * s + (th - chipH) / 2; chipX = x + padH end
       col(chipColor, 0.1)
       love.graphics.rectangle("fill", chipX, clusterY, L.chipW, chipH, chipH / 2, chipH / 2)
       love.graphics.setLineWidth(1)
@@ -12195,6 +12307,7 @@ function RomImporter:_drawModsPanel(x, y, w, h, paged)
       -- toggle switch (ON = green gradient + glow, knob right; OFF = gray, left)
       local tx = clusterX + (L.clusterW - tw) / 2
       local ty = clusterY + chipH + 6 * s
+      if upright then tx, ty = x + w - padH - tw, cy + padV + L.bodyH + 12 * s end
       local rr = th / 2
       local trect = { x = tx - 6 * s, y = ty - 6 * s,
         width = tw + 12 * s, height = th + 12 * s, id = m.id }
@@ -12218,6 +12331,7 @@ function RomImporter:_drawModsPanel(x, y, w, h, paged)
       -- readable while the mod is parked.
       local gx2 = clusterX + (L.clusterW - L.genRowW) / 2
       local gy2 = ty + th + 6 * s
+      if upright then gx2, gy2 = x + padH + L.chipW + 12 * s, ty + (th - L.genH) / 2 end
       local gens = m.gens or { true, true, true }
       -- A CHIP THE MOD SAYS IT CANNOT FILL.  `supportedGens` is the manifest's
       -- own claim; a chip outside it is not something the player can usefully
@@ -12664,7 +12778,7 @@ function RomImporter:_drawSettingsPanel(x, y, w, h, paged)
     top = top + math.max(1, #lines) * self.hintFont:getHeight() + 8 * s
   end
 
-  local rowH = 34 * s
+  local rowH = (self._upright and 42 or 34) * s -- upright1: a thumb's height
   local cy = top
   for _, entry in ipairs(entries) do
     if entry.kind == "section" then
@@ -13138,5 +13252,6 @@ require("src.import.LauncherRestore").install(RomImporter)
 require("src.import.LauncherPad").install(RomImporter)
 pcall(function() require("src.ui.colosseum.plus.PlusPage").install(RomImporter) end) -- launcher1: GameCube > Pokemon ROM hacks > COLOSSEUM+ (src/ui/colosseum/plus/PlusPage.lua)
 pcall(function() require("src.import.LauncherPower").install(RomImporter) end) -- launcherpower1: idle mode + LAUNCHER ANIMATIONS (src/import/LauncherPower.lua, src/core/LauncherIdle.lua)
+pcall(function() require("src.achievements.LauncherPage").install(RomImporter) end) -- ach1: the ACHIEVEMENTS section + the bar on a game's page
 
 return RomImporter

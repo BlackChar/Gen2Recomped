@@ -43,7 +43,7 @@
 --   72 (s, id, n) / 73 (s, id, x, y, z) / 74 (s, id, 0)  a path: begin, add, walk
 --   65 / 67 (s, id)  stand (stop the move, idle clip)
 --   63 / 64 (s, id, bits)  character flag bits clear / set (kept, not used)
---   76 / 77 (s, id)  the character's own behaviour paused / resumed (kept)
+--   76 / 77 (s, id)  the character's own behaviour paused / resumed (kept), and its walls + character collision off / on (field/Bits53, hold76)
 --   126 (1, on)      the partner follows the player (on / off)
 --   131 (s, id, k)   an exclamation mark over the character
 --   58 (0, 100, x1, z1, x2, z2)  is the player inside the box
@@ -554,13 +554,19 @@ function C:moveActor(a, dt)
     if a.role == "walk" or a.role == "run" then a:setRole("idle") end
     return
   end
-  if C.bits53 then C.bits53(self, a) end -- r53: the walker's +0x24 bits 0x100 walls / 0x200 floor / 0x400 characters (field/Bits53)
+  -- hold76xd: Colosseum's walker rules (Bits53's circles, Stall63, Heading64) are switched on for good by the first
+  -- Colosseum / Heart of Orre room; XD played after it in the same launcher session took them too, and its scenes jammed at
+  -- doors (a fresh XD session never had them). XD has its own nets (Xd10Field / Xd20Story); its 35.58 / 35.59 are natives
+  -- 76 / 77 (flags 0x100 / 0x400 off / back, 0x80298F80): a held actor passes the walls
+  local xd = self.f and self.f.index and self.f.index.game == "xd"
+  if xd then a.noWalls53, a.noFloor53, a.noChars53 = a.hold22 and true or nil, nil, true end
+  if C.bits53 and not xd then C.bits53(self, a) end -- r53: the walker's +0x24 bits 0x100 walls / 0x200 floor / 0x400 characters (field/Bits53)
   local k = a.speedK or 1
   local role = k >= 1.5 and "run" or "walk"
   local code44 = C.speed44 and C.speed44(a, k) -- round 44: speed + clip from the game's code (field/Path44)
   if code44 then role = code44.role end
   if a.role ~= "script" or not a.oneShot then
-    local shown = C.stallRole63 and C.stallRole63(a, role) or role -- story63: a held walker shows the idle clip (field/Stall63)
+    local shown = C.stallRole63 and not xd and C.stallRole63(a, role) or role -- story63: a held walker shows the idle clip (field/Stall63)
     if a.role ~= shown then a.role = nil; a:setRole(shown) end
   end
   local speed = (a.clipIx and Actor.clipSpeed(a.m, a.clipIx) or Actor.DEFAULT_SPEED[role] or 30)
@@ -570,7 +576,7 @@ function C:moveActor(a, dt)
   local d = math.sqrt(dx * dx + dz * dz)
   local stepLen = speed * dt
   local h64x, h64z, h64w -- story64: a native-61 walk steps along its start yaw (field/Heading64)
-  if C.heading64 and a.move then h64x, h64z, h64w = C.heading64.dir(a) end
+  if C.heading64 and not xd and a.move then h64x, h64z, h64w = C.heading64.dir(a) end
   if d > 1e-3 then
     local want = h64w or math.deg(math.atan2(dx, dz)) -- story64: + the walk's yaw
     if not a.turnTo and not (a.move and a.move.keepFacing63) then -- story63: + a native-61 mode-0 walk does not turn
@@ -610,12 +616,12 @@ function C:moveActor(a, dt)
     -- native 151 turned them off for this character; a walk a wall holds
     -- for STALL seconds is placed at its target (logged)
     local coll = self.f.coll
-    if C.chars53 and not a.noChars53 and not down3 then nx, nz = C.chars53(self, a, nx, nz) end -- r53: bit 0x400 = the other characters' circles (0x8010FDF8); colift1: not on a leg down under the floor
+    if C.chars53 and not a.noChars53 and not down3 and a.pathFree ~= tgt then nx, nz = C.chars53(self, a, nx, nz) end -- r53: bit 0x400 = the other characters' circles (0x8010FDF8); colift1: not on a leg down under the floor
     local through2 = (C.PATH_THROUGH and a.path and not a.move and a.through2 == tgt) or down3 -- cpflow2: this path leg goes on through the wall that held it; colift1: + a leg down under the floor
     if coll and not a.noWalls and not a.noWalls53 and C.WALK_WALLS and not through2 then -- r53: + bit 0x100 clear = no walls
       local px, pz = coll:pushWalls(nx, a.y, nz, a.radius or 4, a.height or 17)
       local ex, ez = tgt.x - px, tgt.z - pz
-      if not (C.stall63 and a.move) and math.sqrt(ex * ex + ez * ez) > d - stepLen * 0.25 then -- story63: a native-61 walk (a.move) takes the game's rule instead (paths: no counter in 0x8018524C)
+      if not (C.stall63 and a.move and not xd) and math.sqrt(ex * ex + ez * ez) > d - stepLen * 0.25 then -- story63: a native-61 walk (a.move) takes the game's rule instead (paths: no counter in 0x8018524C)
         a.stallT = (a.stallT or 0) + dt
         -- cpflow2 (RECONSTRUCTED): a scripted PATH (74) held by a wall ran in place with its run clip, then popped to the
         -- point after C.STALL s (Pyrite building 4F fn 9: the two hunters at the secret stair, collision object 5 -
@@ -638,12 +644,20 @@ function C:moveActor(a, dt)
       nx, nz = px, pz
     end
     a.x, a.z = nx, nz
+    -- hold76: a path leg another CHARACTER holds (a scene that did not take its actors' circles away with native 76) goes
+    -- on past them after C.PATH_FREE_T s: the wait for it lasted its whole cap (20 s) with everyone walking on the spot
+    if a.path and not a.move and C.PATH_FREE_T then
+      if d - math.sqrt((tgt.x - nx) ^ 2 + (tgt.z - nz) ^ 2) < stepLen * 0.25 then
+        a.heldT = (a.heldT or 0) + dt
+        if a.heldT > C.PATH_FREE_T then a.pathFree, a.heldT = tgt, 0; C.stats.pathFree = (C.stats.pathFree or 0) + 1 end
+      else a.heldT = 0 end
+    end
     if down3 then a.y = a.y + (tgt.y - a.y) * math.min(1, stepLen / d) -- colift1: the straight 3D line down
     elseif not a.noFloor53 then a.y = self:floorY(a.x, a.y, a.z) end -- r53: bit 0x200 clear = no floor step
     if h64x and C.heading64.after(self, a, tgt, d) then -- story64: farther than before the step -> on the target, the walk ends (0x80185B2C)
       a.move = nil
       if not a.path then a.role = nil; a:setRole("idle") end
-    elseif C.stall63 and a.move and C.stall63(self, a, ox63, oy63, oz63, tgt, dt) then -- story63: held > 60 frames -> placed at the target, the walk ends (0x801858C4)
+    elseif C.stall63 and a.move and not xd and C.stall63(self, a, ox63, oy63, oz63, tgt, dt) then -- story63: held > 60 frames -> placed at the target, the walk ends (0x801858C4)
       if a.move then a.move = nil elseif a.path then a.pathIx = a.pathIx + 1; if a.pathIx > #a.path then a.path = nil end end
       if not a.move and not a.path then a.role = nil; a:setRole("idle") end
     end
@@ -654,6 +668,7 @@ C.KEEP_FACING63 = true -- story63: native 61's mode argument (0 = walk without t
 C.STALL = 1.0
 C.PATH_THROUGH = true    -- cpflow2: a held path leg goes on through the wall (see moveActor)
 C.PATH_THROUGH_T = 0.15  -- cpflow2: seconds held before it does (RECONSTRUCTED)
+C.PATH_FREE_T = 1.0       -- hold76: seconds a path leg may be held by another character
 C.PATH_DOWN = true       -- colift1: a path leg to a point under the floor walks its 3D line down (see moveActor)
 C.PATH_DOWN_DY = 12      -- colift1: u under the floor (and under the walker) that makes a leg go down (more than a raised floor's 8)
 

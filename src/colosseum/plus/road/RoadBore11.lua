@@ -34,7 +34,7 @@ M.ON = true
 M.HW = 64          -- slot half width (u): road 56, the bike fits with room
 M.CEIL = 96        -- tunnel ceiling over the floor (u)
 M.FLOOR = 3        -- floor height over the road's base (relative relief)
-M.EDGE = 14        -- flat floor reaches this far past the shell's wall
+M.EDGE = 38        -- flat floor reaches this far past the shell's wall (roadkit1: was 14: the land's 32 u grid rose inside the wall in big green / sand spikes)
 M.WALL = 40        -- the slot's side rises over this (u): steeper than FieldCollision's walkable 60 deg
 M.HOLLOW_R = 300   -- a tunnel's hidden hollow (radius u)
 M.CHAMBER_R = 190  -- a cave's chamber (radius u)
@@ -357,6 +357,7 @@ end
 -- the slot + its walls, a cave's whole chamber, a hollow's rim band; a hollow's open floor takes small dressing. The
 -- gathering nodes' own test (Outpost.landFree) sets M.nodeOk so they may stand on the floors.
 M.nodeOk = false
+M.LANE_OUT, M.LANE_W = 460, 20
 function M.blocks(seg, x, z, pad)
   if M.nodeOk then return false end
   local list = seg and seg.bores11
@@ -368,6 +369,9 @@ function M.blocks(seg, x, z, pad)
       local s, u = M.su(b, rx0, x, z)
       local sE = M.endS(b)
       if b.k16 and require("src.colosseum.plus.road.RoadBoreHill16").radius(b, s, u) < 1.08 + pad / max(1, b.k16.hs) then return true end -- roads16: nothing set into the outcrop
+      -- roaddress1: the straight way in and out stays free of anything solid (a rock cluster stood in the middle of it before R1's cave at z 5910)
+      if s > -M.LANE_OUT and s <= 0 and abs(u) < M.LANE_W + pad then return true end
+      if b.kind == "tunnel" and s >= sE and s < sE + M.LANE_OUT and abs(u) < M.LANE_W + pad then return true end
       if s > -100 - pad and s < sE + 40 + pad then
         local w = M.width(b, max(0, min(s, sE)))
         if abs(u) < w + M.EDGE + M.WALL + pad + 20 then return true end
@@ -624,7 +628,7 @@ function M.relief(b, sv, t)
 end
 function M.ring(w, c, b, si, sv)
   local cw = c * 0.42
-  local P = { { -w, -8 } }
+  local P = { { -w - 6, -26 } }
   for _, h in ipairs(M.WALL_SPLIT) do P[#P + 1] = { -w, c * h } end
   P[#P + 1] = { -w, cw }
   for j = 1, M.ARC - 1 do
@@ -633,7 +637,7 @@ function M.ring(w, c, b, si, sv)
   end
   P[#P + 1] = { w, cw }
   for j = #M.WALL_SPLIT, 1, -1 do P[#P + 1] = { w, c * M.WALL_SPLIT[j] } end
-  P[#P + 1] = { w, -8 }
+  P[#P + 1] = { w + 6, -26 } -- roadkit1: the wall's foot runs on under the floor (a line of green showed under its edge)
   P[1][3], P[#P][3] = 0, 0
   sv = sv or (si or 0) * 24
   local amp = min(w, c) * M.RELIEF
@@ -710,6 +714,8 @@ function M.shellData(b, rx0, landY, uncutY, toWorld, tint)
   -- build15: SMOOTH normals from the shell's own surface (world grid, central differences, turned to face the bore's
   -- axis) - the old radial normals ignored the relief, so it lit flat; the perimeter UV runs on arc length
   local GP, GN, GU = {}, {}, {}
+  local ROCK_U = 44 -- cpfloor2: u per rock picture; the wide picture holds MULT old ones
+  do local F2 = require("src.colosseum.plus.polish.FloorTex2"); if F2.ON then ROCK_U = 44 * F2.MULT[4] end end
   for i = 0, nS do
     local row, uvr, acc = {}, {}, 0
     for k = 1, RN do
@@ -756,7 +762,7 @@ function M.shellData(b, rx0, landY, uncutY, toWorld, tint)
         local det = 0.88 + 0.2 * (P[3] or 0) -- (relief: crevices darker, bulges lighter)
         local q, n = GP[ii][kq], GN[ii][kq]
         local cc = col(kk * lift * det)
-        verts[#verts + 1] = { q[1], q[2], q[3], sv / 44, GU[ii][kq] / 44, cc[1], cc[2], cc[3], 1, n[1], n[2], n[3] }
+        verts[#verts + 1] = { q[1], q[2], q[3], sv / ROCK_U, GU[ii][kq] / ROCK_U, cc[1], cc[2], cc[3], 1, n[1], n[2], n[3] }
       end
       local p, q = A[k], A[k + 1]
       local p2, q2 = B[k], B[k + 1]
@@ -817,10 +823,11 @@ function M.shellData(b, rx0, landY, uncutY, toWorld, tint)
   return { verts = verts, sections = secs, mouths = { first = mouthFirst, n = #verts + 1 - mouthFirst } }
 end
 
-local cache = setmetatable({}, { __mode = "k" })
+-- roadleak1: kept on the road's own state. It was a weak table keyed by it, but a shell's data names the state again through its closures:
+-- Lua 5.1 never lets such a pair go, so every road ever visited stayed in memory with all its models (70 MB each)
 local function shellFor(st, b)
-  local c = cache[st]
-  if not c then c = {}; cache[st] = c end
+  local c = st._shells11
+  if not c then c = {}; st._shells11 = c end
   if c[b.id] ~= nil then return c[b.id] or nil end
   c[b.id] = false
   local seg, fr = st.seg, st.frame

@@ -409,6 +409,7 @@ M.LIGHTS = { amb = { 0.5, 0.48, 0.45 }, inf = { { 0.35, 0.8, 0.45, 0.62, 0.6, 0.
 
 -- a field actor model for kind (+ size args); cached per field and key
 function M.model(field, kind, a1)
+  do local ok, alt = pcall(function() return require("src.colosseum.plus.hm.SmashRock").kind(field, kind, a1) end); if ok and alt then return alt end end -- smash2: the climbing face, rock falls, drifts
   local fn = K[kind]
   if not fn then return nil, "no obstacle kind " .. tostring(kind) end
   field = field or {}
@@ -424,6 +425,7 @@ function M.model(field, kind, a1)
   local B = M.buf()
   fn(B, a1)
   local lo, hi = M.bounds(B)
+  if kind ~= "shaft" and kind ~= "fogbank" then pcall(function() require("src.colosseum.plus.zfight.ZFlat").apply({ { surface = kind, verts = B.v } }) end) end -- cpzf2
   local mesh, why = M.mesh(B, kind == "shaft" or kind == "fogbank")
   -- round 8 (ORRE LOOK): in a dressed room a gate barrier wears the room's own plate / wall sub-texture
   if kind == "gate" and field.texCache and M.GATE_SKIN then
@@ -440,6 +442,7 @@ function M.model(field, kind, a1)
   m = { rec = { file = "plus_hm:" .. key, name = "plus_hm:" .. key, archive = "plus", plus = true, bmin = lo, bmax = hi, lights = M.LIGHTS },
     mesh = mesh, err = why, clips = {}, speeds = {}, tris = B.n / 36 }
   field.hmModels[key] = m
+  pcall(require("src.colosseum.plus.zfight.ZBias").prop, m.mesh) -- cpzf2: over the bare floor it is let into (a climb's landing, a lift)
   return m
 end
 

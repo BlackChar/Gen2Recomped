@@ -70,6 +70,8 @@ function O:rebuild()
         last = e.section
       end
       rows[#rows + 1] = { e = e }
+      if e.id == "perf" then for _, a in ipairs(O.LOG60) do rows[#rows + 1] = { action = a[1], label = a[2], note = a[3] } end end -- droid60: the frame log
+      if e.id == "perf" then local JT = O.jitTest(); if JT then rows[#rows + 1] = { action = "jitTest", label = JT.LABEL, note = JT.NOTE } end end -- coordfix jittest
     end
     pcall(function() require("src.colosseum.tex.TexEnhance").optionRows(rows, O) end) -- tex: ENHANCED TEXTURES row
   elseif pg.id == "online" then
@@ -88,6 +90,8 @@ function O:rebuild()
       end
     end
   end
+  rows[#rows + 1] = { section = "RESET" } -- optreset1: at the end of every page
+  rows[#rows + 1] = { action = "resetAll", label = "RESET TO DEFAULTS", note = O.RESET_NOTE }
   self.rows = rows
   self.sel = 2
   self.scroll = 0
@@ -105,7 +109,38 @@ function O.online()
   return ok and type(CO) == "table" and CO.current or nil
 end
 
+-- droid60: the 60 s frame log (render/gfx/GfxRec60): rows under PERFORMANCE OVERLAY, here and in the launcher
+O.LOG60 = {
+  { "rec60", "RECORD 60 S LOG", "Closes this screen and notes 60 seconds of frame times while you play. No names, folders or save data are written." },
+  { "share60", "SHARE LAST LOG", "Sends the newest log through the system's share sheet (a computer: copied to the clipboard)." },
+  { "file60", "SAVE LOG TO FILES", "Android: choose a folder (Downloads, Drive ...) for the newest log. Elsewhere it is in the game's save folder, perf/." },
+}
+-- coordfix jittest: LuaJIT's compiler on Android, for this session only (render/gfx/GfxJitTest); nil where it is not offered
+function O.jitTest()
+  local ok, JT = pcall(require, "src.colosseum.render.gfx.GfxJitTest")
+  return ok and JT.available() and JT or nil
+end
+function O.log60(id) -- the share / file rows; the line to show
+  local R = require("src.colosseum.render.gfx.GfxRec60")
+  if id == "share60" then return R.share() end
+  return R.export()
+end
+
+O.RESET_NOTE = "Every setting on every page of this screen back to its default. Your saves, buttons and online settings stay." -- optreset1
 function O:runAction(r)
+  if r.action == "resetAll" then -- optreset1: asked twice
+    O._reset = O._reset or {}
+    local OR = require("src.core.OptionReset")
+    if OR.confirm(O._reset) then OR.disc(); self.note = "All settings are back to their defaults."
+    else self.note = "Reset every setting? Press again to confirm." end
+    return
+  end
+  if r.action == "rec60" then -- droid60
+    self:close()
+    require("src.colosseum.render.gfx.Gfx").startRecord()
+    return
+  elseif r.action == "share60" or r.action == "file60" then self.note = O.log60(r.action); return end -- droid60
+  if r.action == "jitTest" then local JT = O.jitTest(); self.note = JT and JT.toggle(); return end -- coordfix jittest
   local co = O.online()
   if not co then self.note = "Online is not available here."; return end
   local ok, e = pcall(function()
@@ -158,6 +193,8 @@ function O.valueText(e, doc)
 end
 
 function O.rowValue(r, doc)
+  if r.action == "jitTest" then local JT = O.jitTest(); return JT and JT.value() or "" end -- coordfix jittest
+  if r.action == "resetAll" then local s = O._reset and require("src.core.OptionReset").state(O._reset); return s == "ask" and "SURE?" or s == "done" and "DONE" or "RESET" end -- optreset1
   if r.action then return "OPEN" end
   if r.other then return OS().label(r.e.id, OS().get(OS().doc(), r.e.id)) end
   return O.valueText(r.e, doc)
@@ -468,6 +505,12 @@ function O.launcherRows(ri, add)
     -- lines in RomImporter:_entryLabel / _stepSetting
     add({ kind = "option", scope = "coloGfx", label = e.label, gfxId = e.id, row = { id = e.id, label = e.label } })
   end
+  for i = 2, 3 do -- droid60: the newest frame log, from the launcher (recording needs the game running)
+    local a = O.LOG60[i]
+    add({ kind = "action", label = "FRAME LOG: " .. a[2], value = i == 2 and "SHARE" or "SAVE", action = "coloGfx", log60 = a[1], note = O._note60 or a[3] })
+  end
+  local JT = O.jitTest() -- coordfix jittest
+  if JT then add({ kind = "action", label = JT.LABEL, value = JT.value(), action = "coloGfx", jitTest = true, note = O._noteJit or JT.NOTE }) end
   add({ kind = "action", label = "RESET TO PRESET", value = "RESET", action = "coloGfx", gfxReset = true,
     note = "Puts every preset row back to the chosen preset's values (CUSTOM goes back to MEDIUM)." })
 end
@@ -487,7 +530,9 @@ end
 
 function O.launcherAction(ri, entry)
   if not entry then return end
-  if entry.gfxReset then
+  if entry.log60 then O._note60 = O.log60(entry.log60) -- droid60: its line replaces the row's note
+  elseif entry.jitTest then local JT = O.jitTest(); O._noteJit = JT and JT.toggle() -- coordfix jittest
+  elseif entry.gfxReset then
     O.resetToPreset()
   elseif entry.gfxId then
     GS.stepAndSave(entry.gfxId, 1)
